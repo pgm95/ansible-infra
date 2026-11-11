@@ -1,0 +1,14 @@
+---
+# ZFS role handlers. Module options are read from the initramfs where ZFS is
+# part of it (hypervisors with zfs-initramfs); refreshing it elsewhere is
+# cheap and harmless.
+
+- name: ZFS | Update initramfs
+  ansible.builtin.command: update-initramfs -u -k all
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: ZFS | Restart zed
+  ansible.builtin.systemd_service:
+    name: zfs-zed
+    state: restarted

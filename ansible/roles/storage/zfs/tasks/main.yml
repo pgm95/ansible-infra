@@ -1,0 +1,96 @@
+---
+# ============================================================================
+# ZFS Role
+# ============================================================================
+# One owner for ZFS configuration on hypervisors and guests alike. Pools are
+# adopted, never created: the import unit and the import below only touch a
+# pool that already exists on the declared devices.
+
+# ============================================================================
+# Pre-Configuration Validation
+# ============================================================================
+# Every phase needs the module state, so the preamble carries every phase tag.
+
+- name: ZFS | Validate configuration
+  tags: [zfs_arc, zfs_import, zfs_datasets, zfs_maintenance]
+  block:
+    - name: ZFS | Validate configuration values
+      ansible.builtin.assert:
+        that:
+          - zfs_hostid | length == 0 or zfs_hostid is match('^[0-9a-f]{8}$')
+          - zfs_arc_max_gib | int >= 0
+          - zfs_arc_min_gib | int >= 0
+          - zfs_arc_min_gib | int == 0 or zfs_arc_max_gib | int == 0 or zfs_arc_min_gib | int <= zfs_arc_max_gib | int
+          - zfs_datasets | rejectattr('name', 'defined') | list | length == 0
+          - zfs_datasets | map(attribute='name') | map('split', '/') | map('first') | difference(zfs_import_pools) | length == 0
+          - zfs_trim_pools | difference(zfs_import_pools) | length == 0
+          - zfs_scrub_pools | difference(zfs_import_pools) | length == 0
+          - zfs_zed_settings.keys() | reject('match', '^ZED_[A-Z0-9_]+$') | list | length == 0
+          - zfs_pool_compatibility.keys() | list | difference(zfs_import_pools) | length == 0
+        fail_msg: >-
+          Invalid zfs configuration. zfs_hostid must be 8 hex digits (got:
+          '{{ zfs_hostid }}'), ARC values must be non-negative with min <= max
+          (got: {{ zfs_arc_min_gib }}/{{ zfs_arc_max_gib }}), every dataset
+          needs a name, every dataset, scrub pool, trim pool and compatibility
+          key must belong to a pool in zfs_import_pools (got:
+          {{ zfs_import_pools }}), and zfs_zed_settings keys are ZED_* names
+          (got: {{ zfs_zed_settings.keys() | list }}).
+        success_msg: "Validated: zfs configuration"
+        quiet: true
+
+    - name: ZFS | Check for the ZFS module
+      ansible.builtin.stat:
+        path: /sys/module/zfs/parameters/zfs_arc_max
+      register: __zfs_module
+
+    - name: ZFS | Validate ZFS is present where ZFS is configured
+      when: zfs_arc_max_gib | int > 0 or zfs_import_pools | length > 0
+      ansible.builtin.assert:
+        that: __zfs_module.stat.exists
+        fail_msg: >-
+          zfs_arc_max_gib or zfs_import_pools is set but the zfs module is not
+          loaded on this host (got: arc {{ zfs_arc_max_gib }} GiB, pools
+          {{ zfs_import_pools }}). This role installs nothing: ZFS comes with
+          the PVE installer or the Proxmox kernel the pbs role brings. Clear
+          both for a host without ZFS.
+        success_msg: "Validated: zfs module loaded"
+        quiet: true
+
+    - name: ZFS | Record whether ZFS is managed here
+      ansible.builtin.set_fact:
+        _zfs_managed: "{{ __zfs_module.stat.exists and (zfs_arc_max_gib | int > 0 or zfs_import_pools | length > 0) }}"
+
+    - name: ZFS | Skip when nothing is declared
+      when: not _zfs_managed
+      ansible.builtin.debug:
+        msg: "No ZFS pools or ARC ceiling declared, leaving ZFS unmanaged"
+        verbosity: 1
+
+# ============================================================================
+# Phases
+# ============================================================================
+
+- name: ZFS | Host identity
+  ansible.builtin.import_tasks: hostid.yml
+  when: zfs_hostid | length > 0
+  tags: [zfs_import]
+
+- name: ZFS | ARC
+  ansible.builtin.import_tasks: arc.yml
+  when: _zfs_managed
+  tags: [zfs_arc]
+
+- name: ZFS | Pools
+  ansible.builtin.import_tasks: pools.yml
+  when: zfs_import_pools | length > 0
+  tags: [zfs_import]
+
+- name: ZFS | Datasets
+  ansible.builtin.import_tasks: datasets.yml
+  when: zfs_import_pools | length > 0
+  tags: [zfs_datasets]
+
+- name: ZFS | Maintenance
+  ansible.builtin.import_tasks: maintenance.yml
+  when: _zfs_managed
+  tags: [zfs_maintenance]

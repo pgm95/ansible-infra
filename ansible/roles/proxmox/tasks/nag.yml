@@ -1,0 +1,82 @@
+---
+# The hook is installed before the packages role runs, so an upgrade in the same
+# play re-applies the patch. Proxmox UI changes can stop the patterns matching;
+# that only brings the popup back.
+
+# Both UI packages carry the files the script patches; the mobile one is
+# optional. Read once, used by the reinstall below and by the disable handler.
+- name: PVE | Read installed UI packages
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, -f, "${Package} ${db:Status-Status}\n", proxmox-widget-toolkit, pve-yew-mobile-gui]
+  register: __pve_nag_ui_packages
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: PVE | Record installed UI packages
+  ansible.builtin.set_fact:
+    _pve_nag_ui_packages: "{{ __pve_nag_ui_packages.stdout_lines | select('search', ' installed$') | map('split') | map('first') | list }}"
+
+- name: PVE | Remove the subscription nag
+  when: pve_remove_nag | bool
+  block:
+    - name: PVE | Deploy the nag removal script
+      ansible.builtin.template:
+        src: pve-remove-nag.sh.j2
+        dest: /usr/local/bin/pve-remove-nag.sh
+        owner: root
+        group: root
+        mode: "0755"
+      register: __pve_nag_script
+
+    - name: PVE | Run the nag removal script after every package operation
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/no-nag-script
+        content: |
+          DPkg::Post-Invoke { "/usr/local/bin/pve-remove-nag.sh"; };
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+
+    # A new or changed script starts from the packaged files, as the upstream
+    # helper does: the reinstall restores them and the hook above re-applies
+    # the current patch, so an earlier patch variant can never stay behind
+    # next to the new one. Unchanged script: the files are left as they are.
+    - name: PVE | Report the UI package reinstall (check mode)
+      ansible.builtin.debug:
+        msg: "{{ _pve_nag_ui_packages | join(', ') }} would be reinstalled and re-patched by the updated script"
+      when:
+        - ansible_check_mode
+        - __pve_nag_script is changed
+
+    - name: PVE | Reinstall the UI packages for the updated script
+      ansible.builtin.command: # noqa: command-instead-of-module (apt has no reinstall)
+        argv: "{{ ['apt-get', 'install', '-y', '--reinstall'] + _pve_nag_ui_packages }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - __pve_nag_script is changed
+        - _pve_nag_ui_packages | length > 0
+      notify: PVE | Restart pveproxy
+
+    # Not a handler: the UI files can also be unpatched with the script already
+    # in place, so the script's own output decides whether anything changed.
+    - name: PVE | Patch the UI files
+      ansible.builtin.command:
+        cmd: /usr/local/bin/pve-remove-nag.sh
+      register: __pve_nag_patch
+      changed_when: "'Patching' in __pve_nag_patch.stdout"
+      notify: PVE | Restart pveproxy
+
+# Removing the hook leaves the patched UI in place; the handler reinstalls the
+# packaged files.
+- name: PVE | Remove the nag removal hook
+  when: not pve_remove_nag | bool
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/apt.conf.d/no-nag-script
+    - /usr/local/bin/pve-remove-nag.sh
+  notify: PVE | Reinstall UI packages

@@ -1,0 +1,49 @@
+---
+# No module covers datacenter.cfg, so each option is compared against its live
+# value and only the differences are written.
+
+- name: PVE | Read datacenter options
+  ansible.builtin.command:
+    cmd: pvesh get /cluster/options --output-format json
+  register: __pve_cluster_options
+  changed_when: false
+  check_mode: false
+
+- name: PVE | Compute datacenter option changes
+  ansible.builtin.set_fact:
+    __pve_option_args: "{{ __pve_option_args | default([]) + ['--' ~ item.key, item.value | string] }}"
+  loop: "{{ pve_datacenter_options | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: (__pve_cluster_options.stdout | from_json).get(item.key) | string != item.value | string
+
+# PVE returns tag-style as a dict but accepts it as a property string.
+- name: PVE | Compute tag style change
+  vars:
+    __pve_current_tag_style: "{{ (__pve_cluster_options.stdout | from_json).get('tag-style', {}) }}"
+    __pve_tag_style_string: "{{ pve_tag_style.keys() | zip(pve_tag_style.values()) | map('join', '=') | join(',') }}"
+  ansible.builtin.set_fact:
+    __pve_option_args: "{{ __pve_option_args | default([]) + ['--tag-style', __pve_tag_style_string] }}"
+  when:
+    - pve_tag_style | length > 0
+    - __pve_current_tag_style != pve_tag_style
+
+- name: PVE | Report datacenter option drift (check mode)
+  when:
+    - ansible_check_mode
+    - __pve_option_args | default([]) | length > 0
+  ansible.builtin.debug:
+    msg: "Datacenter options would change: {{ __pve_option_args | select('match', '^--') | join(' ') }}"
+
+- name: PVE | Apply datacenter options
+  ansible.builtin.command:
+    argv: "{{ ['pvesh', 'set', '/cluster/options'] + __pve_option_args }}"
+  changed_when: true
+  when: __pve_option_args | default([]) | length > 0
+
+- name: PVE | Manage node DNS
+  community.proxmox.proxmox_node:
+    node_name: "{{ ansible_facts['hostname'] }}"
+    dns: "{{ pve_node_dns }}"
+  delegate_to: localhost
+  when: pve_node_dns | length > 0

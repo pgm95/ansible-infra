@@ -2,22 +2,22 @@
 
 ["tf:plan"]
 description = " "  # Preview infrastructure changes
-dir = "{{config_root}}/terraform"
+dir = "{{config_root}}/terraform/pve-guests"
 run = "terraform plan"
 
 ["tf:apply"]
 description = " "  # Apply infrastructure changes
 raw = true
-dir = "{{config_root}}/terraform"
+dir = "{{config_root}}/terraform/pve-guests"
 run = "terraform apply"
 
 ["tf:destroy"]
 description = " "  # Destroy all infrastructure (DESTRUCTIVE)
 raw = true
-dir = "{{config_root}}/terraform"
+dir = "{{config_root}}/terraform/pve-guests"
 run = "terraform destroy"
 
 ["tf:state"]
 description = " "  # Show Terraform state
-dir = "{{config_root}}/terraform"
+dir = "{{config_root}}/terraform/pve-guests"
 run = "terraform state list"

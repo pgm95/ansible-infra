@@ -3,9 +3,13 @@
 [env]
 _.file = { path = "{{config_root}}/.secrets/dev.sops.yaml", redact = true }
 
+# Unused here, but community.proxmox reads it as an auth fallback and then
+# demands a token id. Password auth is the path that works: ACME needs root@pam.
+PROXMOX_TOKEN_SECRET = false
+
 # Proxmox
 PVE_HOST_ADDR = "nuc"
-PVE_NODE_NAME = "proxmox"
+PVE_NODE_NAME = "nuc"
 
 # Terraform
 TF_VAR_pve_download_storage = "local-btrfs"

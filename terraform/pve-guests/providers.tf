@@ -1,10 +1,10 @@
 terraform {
-  required_version = ">= 1.5"
+  required_version = ">= 1.7" # import blocks with for_each
 
   required_providers {
     proxmox = {
       source  = "bpg/proxmox"
-      version = "~> 0.113"
+      version = "~> 0.115"
     }
   }
 }

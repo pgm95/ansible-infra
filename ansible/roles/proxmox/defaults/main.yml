@@ -1,0 +1,119 @@
+---
+# ============================================================================
+# Proxmox Host Role - User-Configurable Variables
+# ============================================================================
+# Variable naming convention:
+#   __var      = Internal (computed/consumed within single task file)
+#   _var       = Interface (passed between tasks/templates/handlers)
+#   role_var   = Role output (computed, used across task files)
+#
+# Purpose: Configure a Proxmox VE hypervisor: the Debian root and the host-level
+# API objects. Guests, and the PCI/USB mappings and backup jobs that reference
+# them, are owned by terraform/pve-guests. Every phase is a no-op when its
+# variables are empty, so a host without ZFS or passthrough needs no special
+# casing.
+
+# ============================================================================
+# APT Repositories
+# ============================================================================
+
+pve_repo_no_subscription: true # (boolean) Enable the pve-no-subscription repository
+pve_repo_enterprise: false # (boolean) Enable the pve-enterprise repository (needs a subscription)
+pve_repo_ceph: false # (boolean) Enable the Ceph repository (no-subscription or enterprise, following pve_repo_enterprise)
+pve_repo_ceph_release: "" # (string) Ceph release in the repository URI (ceph-squid, ceph-tentacle). Empty: derived from the installed PVE version
+
+# ============================================================================
+# Boot
+# ============================================================================
+
+pve_kernel_cmdline: ["quiet"] # (list) GRUB_CMDLINE_LINUX_DEFAULT tokens. Takes effect at the next reboot
+
+# ============================================================================
+# PCI Passthrough
+# ============================================================================
+
+pve_vfio_ids: [] # (list) vendor:device IDs bound to vfio-pci at boot
+pve_module_blacklist: [] # (list) Kernel modules never loaded on the host
+pve_vfio_softdeps: [] # (list) Modules that must load after vfio-pci (softdep <mod> pre: vfio-pci)
+
+# ============================================================================
+# Kernel Parameters
+# ============================================================================
+
+pve_sysctl: {} # (dict) sysctl keys and values written to /etc/sysctl.d/90-ansible-pve.conf
+
+# ============================================================================
+# Unprivileged LXC Identity
+# ============================================================================
+
+pve_passthrough_ids: [] # (list) {uid, gid} host ids delegated 1:1 to unprivileged containers
+
+# ============================================================================
+# Bind Mount Sources
+# ============================================================================
+
+pve_bind_sources: [] # (list) {path, owner, group, mode, create}. create false asserts only
+pve_mount_guards: [] # (list) Paths that must be live mountpoints (dir storage on a dataset)
+
+# ============================================================================
+# Web UI
+# ============================================================================
+
+pve_remove_nag: false # (boolean) Patch out the subscription popup. false removes the hook and restores the packaged UI
+
+# ============================================================================
+# API Access
+# ============================================================================
+
+pve_api_user: root@pam # (string) API user. ACME requires root@pam
+pve_api_password: "" # (string) API password
+
+# ============================================================================
+# Storage
+# ============================================================================
+
+pve_storages: [] # (list) {name, type (dir|btrfs|zfspool|nfs|pbs), content, disable, options}
+
+# ============================================================================
+# Datacenter and Node
+# ============================================================================
+
+pve_datacenter_options: {} # (dict) /cluster/options keys and values (keyboard, console, email_from)
+pve_tag_style: {} # (dict) tag-style properties (case-sensitive, ordering, color-map)
+pve_node_dns: {} # (dict) {dns1, search}
+
+# ============================================================================
+# Access
+# ============================================================================
+
+pve_users: [] # (list) {userid, email, password (initial only), tokens}
+pve_acls: [] # (list) {path, roleid, type, ugid}
+pve_token_output_dir: "{{ playbook_dir }}/../../.local/pve-tokens" # (string) Controller path for new token secrets
+
+# ============================================================================
+# ACME
+# ============================================================================
+
+pve_acme_account: {} # (dict) {name, contact (new accounts only), directory, tos}
+pve_acme_plugin: {} # (dict) {name, api, data}
+pve_acme_domains: [] # (list) {domain, plugin}. Empty skips ACME
+
+# ============================================================================
+# Notifications
+# ============================================================================
+
+# Both lists are empty by default, which leaves the notification system as
+# the product ships it (the built-in sendmail target and default matcher).
+# Only declared objects are managed, the built-in ones included: to redirect
+# or disable mail-to-root or default-matcher, declare them by name.
+#
+# Target: {name, type, enabled, options, secrets}. type is sendmail, smtp,
+#   gotify or webhook. options are API parameters under their API names
+#   (server, mode, port, username, from-address, mailto, mailto-user, author,
+#   comment, ...), secrets the ones that cannot be read back (password, token).
+# Matcher: {name, enabled, options}. options are target (list), mode,
+#   match-field, match-severity, match-calendar (lists), invert-match, comment.
+# Only listed options are managed; null removes one. enabled defaults to true.
+
+pve_notification_targets: [] # (list) Notification targets to create and keep in their declared state
+pve_notification_matchers: [] # (list) Notification matchers to create and keep in their declared state

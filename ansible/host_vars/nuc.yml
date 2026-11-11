@@ -1,0 +1,70 @@
+---
+# yaml-language-server: $schema=../schemas/host.schema.json
+
+packages_install_shell: true
+packages_install_network: true
+packages_extra_list:
+  - "nvme-cli"
+
+dotfiles_enabled: true
+dotfiles_components: [bash, nano]
+
+users_list:
+  - name: pggm95
+    password: "{{ lookup('env', 'UNIVERSAL_PASS') }}"
+    uid: 1000
+    group: pggm95
+    gid: 1000
+
+## Unprivileged LXC identity and bind mounts (fileserver-dev)
+pve_passthrough_ids:
+  - { uid: 1000, gid: 1000 }
+pve_bind_sources:
+  - { path: /mnt/test_mounts/personal, owner: 1000, group: 1000, mode: "0770", create: true }
+  - { path: /mnt/test_mounts/photos, owner: 1000, group: 1000, mode: "0770", create: true }
+  - { path: /mnt/test_mounts/media, owner: 1000, group: 1000, mode: "0770", create: true }
+  - { path: /mnt/test_mounts/apple, owner: 1000, group: 1000, mode: "0770", create: true }
+
+## Storage. local is as the installer creates it on a btrfs root; snippets on
+## local-btrfs carry the guests' cloud-init vendor data.
+pve_storages:
+  - name: local
+    type: dir
+    content: [iso, vztmpl, backup]
+    disable: true
+    options: { path: /var/lib/vz }
+  - name: local-btrfs
+    type: btrfs
+    content: [iso, vztmpl, backup, images, rootdir, import, snippets]
+    options: { path: /var/lib/pve/local-btrfs }
+
+## Notifications. Everything goes to the iCloud SMTP target; the built-in
+## sendmail target is switched off and the built-in matcher re-pointed. The
+## role appends a hash of the password to the target's comment (drift marker).
+pve_notification_targets:
+  - name: iCloud
+    type: smtp
+    options:
+      server: smtp.mail.me.com
+      port: 587
+      mode: starttls
+      username: "{{ lookup('env', 'SMTP_USERNAME') }}"
+      from-address: "noreply@{{ pve_local_domain }}"
+      mailto-user: [pggm95@pve]
+      author: "Proxmox VE - {{ inventory_hostname | upper }}"
+      comment: "Send mail to pggm95@{{ pve_local_domain }}"
+    secrets:
+      password: "{{ lookup('env', 'SMTP_PASSWORD') }}"
+  - name: mail-to-root
+    type: sendmail
+    enabled: false
+pve_notification_matchers:
+  - name: default-matcher
+    options:
+      target: [iCloud]
+      comment: Route all notifications to iCloud
+
+pve_tag_style:
+  case-sensitive: 1
+  ordering: config
+  color-map: "Community-Script:ff0000:FFFFFF;VLAN10:30b300:FFFFFF;VLAN20:0008ff:FFFFFF;VLAN30:ff00f7:FFFFFF;VLAN40:eeff00:000000"

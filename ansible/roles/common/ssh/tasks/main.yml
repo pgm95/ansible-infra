@@ -98,6 +98,11 @@
 # Root keys are deployed unconditionally for recovery access. User keys are
 # deployed for users in users_list with ssh_keys: true. Runs before sshd
 # hardening so the reload handler fires with keys already in place.
+#
+# Proxmox VE links the root key file into /etc/pve/priv. authorized_key would
+# replace that link, and with follow it writes the keys but then fails: its
+# chown to root:root is refused because pmxcfs fixes ownership at
+# root:www-data. ssh_root_keys_follow appends in place instead.
 
 - name: Add SSH keys to root user
   ansible.posix.authorized_key:
@@ -106,6 +111,24 @@
     state: present
     exclusive: false # Don't remove existing keys
   no_log: true
+  when: not ssh_root_keys_follow | bool
+  tags: [ssh_keys]
+
+- name: Add SSH keys to root user through the symlink
+  ansible.builtin.shell:
+    cmd: |
+      keyfile=$(readlink -f /root/.ssh/authorized_keys)
+      while IFS= read -r key; do
+        grep -qxF -- "$key" "$keyfile" && continue
+        printf '%s\n' "$key" >> "$keyfile"
+        echo added
+      done
+    stdin: "{{ ssh_authorized_keys | join('\n') }}"
+    executable: /bin/bash
+  register: __ssh_root_keys_appended
+  changed_when: "'added' in __ssh_root_keys_appended.stdout"
+  no_log: true
+  when: ssh_root_keys_follow | bool
   tags: [ssh_keys]
 
 - name: Add SSH keys for users

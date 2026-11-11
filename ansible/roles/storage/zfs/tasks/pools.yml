@@ -1,0 +1,151 @@
+---
+# Boot import goes through the packaged zfs-import@<pool> unit (by-id, no
+# cachefile), the same path the PVE installer uses. The first import after a
+# rebuild happens here, without -f: a pool last accessed by another hostid is
+# reported, not taken over.
+
+- name: ZFS | Read imported pools
+  ansible.builtin.command:
+    cmd: zpool list -H -o name,health
+  register: __zfs_pools
+  changed_when: false
+  check_mode: false
+
+- name: ZFS | Record pool health
+  ansible.builtin.set_fact:
+    _zfs_pool_health: "{{ dict(__zfs_pools.stdout_lines | map('split')) }}"
+
+- name: ZFS | Enable the boot import unit for each declared pool
+  ansible.builtin.systemd_service:
+    name: "zfs-import@{{ item }}.service"
+    enabled: true
+  loop: "{{ zfs_import_pools }}"
+
+- name: ZFS | Find enabled boot import units
+  ansible.builtin.find:
+    paths: /etc/systemd/system/zfs-import.target.wants
+    patterns: "zfs-import@*.service"
+    file_type: any
+  register: __zfs_import_units
+
+- name: ZFS | Disable boot import units for pools no longer declared
+  vars:
+    __zfs_wanted_units: "{{ zfs_import_pools | map('regex_replace', '^(.*)$', 'zfs-import@\\1.service') | list }}"
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+  loop: "{{ __zfs_import_units.files | map(attribute='path') | map('basename') | reject('in', __zfs_wanted_units) | list }}"
+
+- name: ZFS | Import missing pools
+  when: zfs_import_pools | difference(_zfs_pool_health.keys() | list) | length > 0
+  block:
+    # Read-only discovery; one record per importable pool, blank-line separated.
+    - name: ZFS | Discover importable pools
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          zpool import -d /dev/disk/by-id 2>/dev/null | awk -v pool="{{ item }}" 'BEGIN { RS="" } $0 ~ ("pool: " pool "\n") { print }'
+        executable: /bin/bash
+      loop: "{{ zfs_import_pools | difference(_zfs_pool_health.keys() | list) }}"
+      register: __zfs_importable
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: ZFS | Assert each missing pool is importable without force
+      ansible.builtin.assert:
+        that:
+          - item.stdout | length > 0
+          - "'last accessed by another system' not in item.stdout"
+          - "'state: ONLINE' in item.stdout"
+        fail_msg: >-
+          Pool {{ item.item }} cannot be imported cleanly
+          ({{ 'not found on /dev/disk/by-id' if item.stdout | length == 0
+              else (item.stdout | regex_search('hostid: [0-9a-f]+') | default('last accessed by another hostid', true))
+                   if 'last accessed by another system' in item.stdout
+              else (item.stdout | regex_search('state: [A-Z]+')) }}).
+          A hostid mismatch means the pool was not exported by its last owner;
+          export it there, or confirm it is dead and import it by hand with -f.
+          This role never forces an import.
+        success_msg: "Pool {{ item.item }} importable"
+        quiet: true
+      loop: "{{ __zfs_importable.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: ZFS | Report pending imports (check mode)
+      when: ansible_check_mode
+      ansible.builtin.debug:
+        msg: "Pool {{ item.item }} would be imported{{ ' read-only' if zfs_import_readonly else '' }}"
+      loop: "{{ __zfs_importable.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: ZFS | Import missing pools
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: >-
+          {{ ['zpool', 'import', '-N', '-d', '/dev/disk/by-id', '-o', 'cachefile=none']
+             + (['-o', 'readonly=on'] if zfs_import_readonly else []) + [item.item] }}
+      loop: "{{ __zfs_importable.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+
+    - name: ZFS | Mount the datasets of the imported pools
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        cmd: zfs mount -a
+      changed_when: true
+
+    - name: ZFS | Re-read imported pools
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        cmd: zpool list -H -o name,health
+      register: __zfs_pools_after
+      changed_when: false
+
+    - name: ZFS | Record pool health after import
+      when: not ansible_check_mode
+      ansible.builtin.set_fact:
+        _zfs_pool_health: "{{ dict(__zfs_pools_after.stdout_lines | map('split')) }}"
+
+- name: ZFS | Assert every declared pool is imported and ONLINE
+  ansible.builtin.assert:
+    that: _zfs_pool_health[item] | default('absent') == 'ONLINE'
+    fail_msg: >-
+      Pool {{ item }} is not imported or not ONLINE (got:
+      {{ __zfs_pools.stdout_lines | join(', ') | default('no pools', true) }}).
+      Check zpool status before serving data from it.
+    success_msg: "Pool {{ item }} ONLINE"
+    quiet: true
+  loop: "{{ zfs_import_pools }}"
+  when: not ansible_check_mode or item in _zfs_pool_health
+
+# The compatibility property is what keeps a pool importable by the ZFS
+# version that may have to take it back; it is set once by the operator at
+# creation or before a migration, so the role only checks it.
+- name: ZFS | Read pool compatibility
+  ansible.builtin.command:
+    cmd: "zpool get -H -o value compatibility {{ item.key }}"
+  loop: "{{ zfs_pool_compatibility | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: __zfs_compat
+  changed_when: false
+  check_mode: false
+  when: item.key in _zfs_pool_health
+
+- name: ZFS | Assert pool compatibility
+  ansible.builtin.assert:
+    that: item.stdout == item.item.value
+    fail_msg: >-
+      Pool {{ item.item.key }} compatibility is '{{ item.stdout }}', expected
+      '{{ item.item.value }}'. Set it with zpool set compatibility=...; this
+      role does not change pool properties.
+    success_msg: "Pool {{ item.item.key }} compatibility {{ item.stdout }}"
+    quiet: true
+  loop: "{{ __zfs_compat.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: not item.skipped | default(false)

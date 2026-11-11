@@ -1,0 +1,91 @@
+---
+# Every repository file the installer writes is managed here, disabled ones
+# included, so a host converges to the same set of files whatever it started
+# with (the installer ships pve-enterprise and ceph enterprise enabled).
+
+- name: PVE | Define apt sources
+  ansible.builtin.set_fact:
+    _pve_apt_sources:
+      debian:
+        - uris: http://deb.debian.org/debian/
+          suites: "{{ __pve_suite }} {{ __pve_suite }}-updates"
+          components: main contrib non-free-firmware
+          signed_by: /usr/share/keyrings/debian-archive-keyring.gpg
+          enabled: true
+        - uris: http://security.debian.org/debian-security/
+          suites: "{{ __pve_suite }}-security"
+          components: main contrib non-free-firmware
+          signed_by: /usr/share/keyrings/debian-archive-keyring.gpg
+          enabled: true
+      proxmox:
+        - uris: http://download.proxmox.com/debian/pve
+          suites: "{{ __pve_suite }}"
+          components: pve-no-subscription
+          signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+          enabled: "{{ pve_repo_no_subscription | bool }}"
+      pve-enterprise:
+        - uris: https://enterprise.proxmox.com/debian/pve
+          suites: "{{ __pve_suite }}"
+          components: pve-enterprise
+          signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+          enabled: "{{ pve_repo_enterprise | bool }}"
+      ceph:
+        - uris: "{{ pve_repo_enterprise | bool | ternary('https://enterprise.proxmox.com', 'http://download.proxmox.com') }}/debian/{{ _pve_ceph_release }}"
+          suites: "{{ __pve_suite }}"
+          components: "{{ pve_repo_enterprise | bool | ternary('enterprise', 'no-subscription') }}"
+          signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+          enabled: "{{ pve_repo_ceph | bool }}"
+  vars:
+    __pve_suite: "{{ ansible_facts['distribution_release'] }}"
+
+- name: PVE | Deploy apt sources
+  ansible.builtin.template:
+    src: apt.sources.j2
+    dest: "/etc/apt/sources.list.d/{{ item.key }}.sources"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  loop: "{{ _pve_apt_sources | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: __pve_sources
+
+# The deb822 files above carry every repository; the one-line format would
+# duplicate them or re-add a stale entry. The installer leaves the file empty,
+# and only an empty one is removed: a live entry means someone added a
+# repository this role does not know about, which is a decision, not drift.
+# grep exits 1 with no match and 2 for a missing file; both mean "nothing declared".
+- name: PVE | Read the legacy one-line sources.list
+  ansible.builtin.command:
+    argv: [grep, -vE, '^[[:space:]]*(#|$)', /etc/apt/sources.list]
+  register: __pve_sources_legacy_lines
+  changed_when: false
+  failed_when: __pve_sources_legacy_lines.rc == 2 and 'No such file' not in __pve_sources_legacy_lines.stderr
+  check_mode: false
+
+- name: PVE | Assert the legacy sources.list carries no repositories
+  ansible.builtin.assert:
+    that: __pve_sources_legacy_lines.stdout | length == 0
+    fail_msg: >-
+      /etc/apt/sources.list still declares repositories
+      ({{ __pve_sources_legacy_lines.stdout_lines | join(' | ') }}).
+      Move them into the deb822 definitions this role renders, or drop them
+      by hand; the role removes the file only when it is empty.
+    success_msg: "Validated: /etc/apt/sources.list declares nothing"
+    quiet: true
+
+- name: PVE | Remove the legacy one-line sources.list
+  ansible.builtin.file:
+    path: /etc/apt/sources.list
+    state: absent
+  register: __pve_sources_legacy
+
+# Refresh right away, not in a handler: the packages role runs later in the
+# same play and must see the new sources.
+- name: PVE | Refresh apt cache after source changes
+  ansible.builtin.apt:
+    update_cache: true
+  when:
+    - __pve_sources is changed or __pve_sources_legacy is changed
+    - not ansible_check_mode

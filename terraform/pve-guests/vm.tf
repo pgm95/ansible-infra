@@ -21,6 +21,9 @@ resource "proxmox_virtual_environment_file" "vendor_data" {
 resource "proxmox_virtual_environment_vm" "vm" {
   for_each = local.active_vm
 
+  # hostpci refers to mappings by name, which Terraform cannot see as a reference.
+  depends_on = [proxmox_hardware_mapping_pci.pci]
+
   node_name   = var.pve_node_name
   vm_id       = each.value.vm_id
   name        = each.key
@@ -37,6 +40,10 @@ resource "proxmox_virtual_environment_vm" "vm" {
   acpi            = true
   stop_on_destroy = true
   kvm_arguments   = lookup(each.value, "kvm_arguments", null)
+  # The provider reboots a running VM after any change under initialization,
+  # cloud-init keys included. Nothing managed here needs a reboot to apply, and
+  # an unplanned reboot of every swarm manager at once costs quorum.
+  reboot_after_update = false
 
   startup {
     order = each.value.startup_order
@@ -169,9 +176,15 @@ resource "proxmox_virtual_environment_vm" "vm" {
 
   lifecycle {
     prevent_destroy = false
-    # Vendor cloud-init is consumed only at first boot
-    # re-rendering the template must never recreate a live VM
-    ignore_changes = [initialization[0].vendor_data_file_id]
+    # Vendor cloud-init, the SSH keys and the imported image are consumed only
+    # at creation: re-rendering the template, rotating the key set or moving
+    # the image store must never touch a live VM (a replaced VM picks up the
+    # current values). After first boot the ssh role owns authorized_keys.
+    ignore_changes = [
+      initialization[0].vendor_data_file_id,
+      initialization[0].user_account[0].keys,
+      disk[0].import_from,
+    ]
   }
 }
 

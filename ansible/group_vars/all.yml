@@ -50,6 +50,7 @@ ssh_permit_empty_passwords: false  # (boolean) Allow empty passwords
 # ssh_client_alive_count_max: 2      # (integer) Missed keepalives before disconnect
 # ssh_listen_addresses: []           # (list) Restrict sshd to these addresses plus loopback (e.g. tunnel address)
 # ssh_remove_dropins: []             # (list) sshd_config.d files to delete (provider drop-ins re-enabling password root login)
+# ssh_root_keys_follow: false        # (boolean) Append to a symlinked /root/.ssh/authorized_keys in place (Proxmox VE)
 
 ## Role: common/packages
 packages_fullupgrade: false # (boolean) Perform full system upgrade
@@ -58,6 +59,35 @@ packages_install_shell: false # (boolean) Install shell utilities (ripgrep, fzf,
 packages_install_network: false # (boolean) Install network tools (nmap, traceroute, etc.)
 packages_extra_list: [] # (list) Additional packages defined in host_vars
 # packages_apt_pins: {} # (dict) APT preferences pins. Format: { pkg: { version: "x.y.z*", priority: 1001 } }
+
+## Role: proxmox (pve group only)
+# pve_repo_no_subscription: true     # (boolean) Enable the pve-no-subscription repository
+# pve_repo_enterprise: false         # (boolean) Enable the pve-enterprise repository
+# pve_repo_ceph: false               # (boolean) Enable the Ceph repository
+# pve_repo_ceph_release: ""          # (string) Ceph release in the URI (ceph-squid, ceph-tentacle); empty derives it from the PVE version
+# pve_kernel_cmdline: ["quiet"]      # (list) GRUB_CMDLINE_LINUX_DEFAULT tokens (next reboot)
+# pve_vfio_ids: []                   # (list) vendor:device IDs bound to vfio-pci
+# pve_module_blacklist: []           # (list) Modules never loaded on the host
+# pve_vfio_softdeps: []              # (list) Modules loaded after vfio-pci
+# pve_sysctl: {}                     # (dict) sysctl keys and values
+# pve_passthrough_ids: []            # (list) {uid, gid} delegated 1:1 to unprivileged LXC
+# pve_bind_sources: []               # (list) {path, owner, group, mode, create} bind-mount sources
+# pve_mount_guards: []               # (list) Paths that must be live mountpoints
+# pve_remove_nag: false              # (boolean) Patch out the subscription popup (apt hook)
+# pve_api_user: root@pam             # (string) API user
+# pve_api_password: ""               # (string) API password
+# pve_storages: []                   # (list) {name, type (dir|btrfs|zfspool|nfs|pbs), content, disable, options}
+# pve_datacenter_options: {}         # (dict) /cluster/options keys and values
+# pve_tag_style: {}                  # (dict) tag-style properties
+# pve_node_dns: {}                   # (dict) {dns1, search}
+# pve_users: []                      # (list) {userid, email, password, tokens}
+# pve_acls: []                       # (list) {path, roleid, type, ugid}
+# pve_token_output_dir: ""           # (string) Controller path for new token secrets
+# pve_acme_account: {}               # (dict) {name, contact, directory, tos}
+# pve_acme_plugin: {}                # (dict) {name, api, data}
+# pve_acme_domains: []               # (list) {domain, plugin}
+# pve_notification_targets: []       # (list) {name, type, enabled, options, secrets}; empty leaves the stock targets
+# pve_notification_matchers: []      # (list) {name, enabled, options}; empty leaves the stock matcher
 
 ## Role: common/swap
 swap_disable: true                   # (boolean) Disable swap
@@ -172,6 +202,20 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 # docker_amd_ctk_enabled: false      # (boolean) Install AMD container toolkit + register amd runtime + enable CDI
 # docker_amd_ctk_version: ""         # (string) AMD container toolkit version
 # docker_wait_for_units: []          # (list) systemd units docker.service waits for at boot (After=/Wants=)
+
+## Role: storage/zfs (hosts that already have ZFS; installs nothing)
+# zfs_hostid: ""                     # (string) Expected /etc/hostid, 8 hex digits (asserted)
+# zfs_arc_max_gib: 0                 # (integer) ARC ceiling in GiB (0 = unmanaged)
+# zfs_arc_min_gib: 0                 # (integer) ARC floor in GiB (0 = module default)
+# zfs_import_pools: []               # (list) Pools imported at boot and now; must be ONLINE
+# zfs_import_readonly: false         # (boolean) Import missing pools read-only (rehearsal only)
+# zfs_pool_compatibility: {}         # (dict) pool -> expected compatibility property (asserted)
+# zfs_datasets: []                   # (list) {name, properties, owner, group, mode}
+# zfs_shares_off: false              # (boolean) Force sharenfs/sharesmb off on every dataset
+# zfs_scrub_pools: []                # (list) Pools with the monthly scrub timer (others keep the packaged cron)
+# zfs_trim_pools: []                 # (list) SSD pools with the monthly trim timer (others keep the packaged cron)
+# zfs_zed_enabled: false             # (boolean) Render zed.rc from zfs_zed_settings and keep ZED running
+# zfs_zed_settings: {}               # (dict) ZED_* settings; anything not listed is ZED's default
 
 ## Role: applications/samba
 samba_enabled: false               # (boolean) Enable Samba fileserver

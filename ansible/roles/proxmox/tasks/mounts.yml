@@ -1,0 +1,82 @@
+---
+# Bind-mount sources must exist with the passthrough owner before a container
+# starts, or it sees nobody:nogroup. Directories on dataset roots are asserted,
+# never created: creating one under an unmounted pool would hide the pool.
+
+- name: PVE | Create bind mount sources
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ pve_bind_sources | selectattr('create', 'defined') | selectattr('create') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: PVE | Read existing bind mount sources
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ pve_bind_sources | rejectattr('create', 'defined') | list + pve_bind_sources | selectattr('create', 'defined') | rejectattr('create') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __pve_bind_stat
+
+- name: PVE | Assert existing bind mount sources match the declared ownership
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists and item.stat.isdir
+      - item.stat.uid == item.item.owner | int
+      - item.stat.gid == item.item.group | int
+      - item.stat.mode == item.item.mode
+    fail_msg: >-
+      {{ item.item.path }} does not match the declared bind source (want
+      {{ item.item.owner }}:{{ item.item.group }} {{ item.item.mode }}, got
+      {{ item.stat.uid | default('missing') }}:{{ item.stat.gid | default('missing') }}
+      {{ item.stat.mode | default('missing') }}). Fix it on the host; this
+      role does not change dataset roots.
+    success_msg: "{{ item.item.path }} {{ item.item.owner }}:{{ item.item.group }} {{ item.item.mode }}"
+    quiet: true
+  loop: "{{ __pve_bind_stat.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+# A directory storage on a dataset writes to the root disk underneath when the
+# dataset is not mounted. PVE's is_mountpoint flag covers this but has no
+# Terraform argument; this guard surfaces the same condition at deploy time.
+# In check mode the dataset the zfs role would create earlier in the play does
+# not exist yet, so a missing mountpoint is reported, not fatal: failing here
+# would hide every later phase from the dry run.
+- name: PVE | Read mountpoint state of guarded paths
+  ansible.builtin.command:
+    cmd: "findmnt -rno TARGET --mountpoint {{ item }}"
+  loop: "{{ pve_mount_guards }}"
+  register: __pve_mount_guards
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: PVE | Report guarded paths that are not mounted (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ item.item }} is not a mountpoint; a real run creates and
+      mounts the dataset first and fails if it is still missing here
+  loop: "{{ __pve_mount_guards.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - ansible_check_mode
+    - item.rc != 0
+
+- name: PVE | Assert guarded paths are live mountpoints
+  ansible.builtin.assert:
+    that: item.rc == 0
+    fail_msg: >-
+      {{ item.item }} is not a mountpoint (findmnt rc {{ item.rc }}). Storage
+      on it would write to the root disk; import or mount the dataset first.
+    success_msg: "{{ item.item }} mounted"
+    quiet: true
+  loop: "{{ __pve_mount_guards.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode

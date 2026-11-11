@@ -1,0 +1,312 @@
+---
+# ============================================================================
+# Proxmox Host Role - Argument Specifications
+# ============================================================================
+# Provides IDE autocompletion and validation for role variables
+# Run: ansible-doc -t role roles/proxmox
+
+argument_specs:
+  main:
+    short_description: Configure the Debian root of a Proxmox VE hypervisor
+    description:
+      - Manages apt sources (deb822), the GRUB kernel command line, vfio and
+        module blacklists, sysctl, the root subuid and
+        subgid delegation for unprivileged LXC, and bind-mount source
+        directories
+      - Verifies vfio bindings, idmap consistency with the guest configs and
+        mountpoints read-only, so the checks also run under --check
+      - Never reboots; boot-time changes leave a reboot-required marker
+      - Manages host-level API objects with community.proxmox modules, and
+        pvesh where no module exists (datacenter options, notifications)
+      - Guests, and the mappings and backup jobs that reference them, are
+        owned by terraform/pve-guests
+      - Requires Debian 13 with pve-manager. The kernel command line is
+        managed on GRUB hosts only; proxmox-boot-tool hosts must keep the
+        default
+
+    options:
+      # ========================================================================
+      # APT Repositories
+      # ========================================================================
+      pve_repo_no_subscription:
+        description: Enable the pve-no-subscription repository
+        type: bool
+        default: true
+      pve_repo_enterprise:
+        description: Enable the pve-enterprise repository (needs a subscription)
+        type: bool
+        default: false
+      pve_repo_ceph:
+        description: |
+          Enable the Ceph repository. The component follows
+          pve_repo_enterprise. The file is kept disabled otherwise so
+          the installer's enabled enterprise file converges to a known state.
+        type: bool
+        default: false
+      pve_repo_ceph_release:
+        description: |
+          Ceph release name in the repository URI (ceph-squid, ceph-tentacle).
+          Empty derives it from the installed pve-manager version: 9.0 and
+          9.1 pair with squid, 9.2 and later with tentacle. Set it to pin a
+          release across a PVE upgrade.
+        type: str
+        default: ""
+
+      # ========================================================================
+      # Boot
+      # ========================================================================
+      pve_kernel_cmdline:
+        description: |
+          GRUB_CMDLINE_LINUX_DEFAULT tokens, written to a grub.d drop-in that
+          sorts after the stock file. Takes effect at the next reboot. Fails
+          on a proxmox-boot-tool host unless left at the default.
+        type: list
+        elements: str
+        default: [quiet]
+
+      # ========================================================================
+      # PCI Passthrough
+      # ========================================================================
+      pve_vfio_ids:
+        description: vendor:device IDs bound to vfio-pci at boot
+        type: list
+        elements: str
+        default: []
+      pve_module_blacklist:
+        description: Kernel modules never loaded on the host
+        type: list
+        elements: str
+        default: []
+      pve_vfio_softdeps:
+        description: Modules that must load after vfio-pci
+        type: list
+        elements: str
+        default: []
+
+      # ========================================================================
+      # Kernel Parameters
+      # ========================================================================
+      pve_sysctl:
+        description: sysctl keys and values written to /etc/sysctl.d/90-ansible-pve.conf
+        type: dict
+        default: {}
+
+      # ========================================================================
+      # Unprivileged LXC Identity
+      # ========================================================================
+      pve_passthrough_ids:
+        description: |
+          Host ids delegated 1:1 to unprivileged containers. Guests opt in
+          through idmap_uid/idmap_gid in terraform/pve-guests/locals.tf; a guest mapping
+          an id outside this set fails the idmap check.
+        type: list
+        elements: dict
+        default: []
+        options:
+          uid:
+            description: Host uid
+            type: int
+            required: true
+          gid:
+            description: Host gid
+            type: int
+            required: true
+
+      # ========================================================================
+      # Bind Mount Sources
+      # ========================================================================
+      pve_bind_sources:
+        description: |
+          Host directories bind-mounted into containers. create true makes
+          the directory with the declared ownership; create false asserts the
+          existing directory (a dataset root) matches it.
+        type: list
+        elements: dict
+        default: []
+        options:
+          path:
+            description: Absolute host path
+            type: str
+            required: true
+          owner:
+            description: Owner uid
+            type: int
+            required: true
+          group:
+            description: Group gid
+            type: int
+            required: true
+          mode:
+            description: Octal mode string (e.g. "0770")
+            type: str
+            required: true
+          create:
+            description: Create the directory (true) or assert only (false)
+            type: bool
+            default: false
+      pve_mount_guards:
+        description: |
+          Paths that must be live mountpoints, typically a directory storage
+          on a dataset, so PVE never writes to the root disk underneath
+        type: list
+        elements: str
+        default: []
+
+      # ========================================================================
+      # Web UI
+      # ========================================================================
+      pve_remove_nag:
+        description: |
+          Patch the subscription popup out of the web and mobile UIs, with an
+          apt hook that re-applies the patch after package updates. false
+          removes the hook and reinstalls the packaged UI if it was present.
+        type: bool
+        default: false
+
+      # ========================================================================
+      # API Access
+      # ========================================================================
+      pve_api_user:
+        description: API user. ACME requires root@pam
+        type: str
+        default: root@pam
+      pve_api_password:
+        description: API password
+        type: str
+        default: ""
+
+      # ========================================================================
+      # Storage
+      # ========================================================================
+      pve_storages:
+        description: Storage definitions. options is passed as the module's <type>_options
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Storage ID
+            type: str
+            required: true
+          type:
+            description: Storage type
+            type: str
+            required: true
+            choices: [dir, btrfs, zfspool, nfs, pbs]
+          content:
+            description: Allowed content types
+            type: list
+            elements: str
+            required: true
+          disable:
+            description: Disable the storage
+            type: bool
+            default: false
+          options:
+            description: Type-specific options, such as path or pool
+            type: dict
+            required: true
+
+      # ========================================================================
+      # Datacenter and Node
+      # ========================================================================
+      pve_datacenter_options:
+        description: /cluster/options keys and values, compared with the live value
+        type: dict
+        default: {}
+      pve_tag_style:
+        description: tag-style properties (case-sensitive, ordering, color-map)
+        type: dict
+        default: {}
+      pve_node_dns:
+        description: Node DNS as {dns1, search}
+        type: dict
+        default: {}
+
+      # ========================================================================
+      # Access
+      # ========================================================================
+      pve_users:
+        description: |
+          Users and their API tokens. password is an initial value, applied
+          only when the user is created. A user's tokens are exclusive: any
+          token not listed is removed.
+        type: list
+        elements: dict
+        default: []
+      pve_acls:
+        description: ACL entries as {path, roleid, type, ugid}. Not previewed under --check
+        type: list
+        elements: dict
+        default: []
+      pve_token_output_dir:
+        description: Controller directory receiving secrets of newly created tokens
+        type: str
+        default: "{{ playbook_dir }}/../../.local/pve-tokens"
+
+      # ========================================================================
+      # ACME
+      # ========================================================================
+      pve_acme_account:
+        description: ACME account. contact is sent only when registering a new account
+        type: dict
+        default: {}
+      pve_acme_plugin:
+        description: ACME DNS plugin as {name, api, data}. A changed data value is pushed on the next run
+        type: dict
+        default: {}
+      pve_acme_domains:
+        description: Certificate domains as {domain, plugin}. Empty skips ACME
+        type: list
+        elements: dict
+        default: []
+
+      # ========================================================================
+      # Notifications
+      # ========================================================================
+      pve_notification_targets:
+        description: Notification targets created when absent and kept in their declared state; empty leaves the product default
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Target name; a built-in one (mail-to-root) is modified in place
+            type: str
+            required: true
+          type:
+            description: Target type
+            type: str
+            required: true
+            choices: [sendmail, smtp, gotify, webhook]
+          enabled:
+            description: Whether the target is enabled
+            type: bool
+            default: true
+          options:
+            description: API parameters under their API names; only listed ones are managed, null removes one
+            type: dict
+            default: {}
+          secrets:
+            description: Parameters that cannot be read back (password, token); a hash of them is kept in the comment
+            type: dict
+            default: {}
+            no_log: true
+      pve_notification_matchers:
+        description: Notification matchers created when absent and kept in their declared state; empty leaves the product default
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Matcher name; a built-in one (default-matcher) is modified in place
+            type: str
+            required: true
+          enabled:
+            description: Whether the matcher is enabled
+            type: bool
+            default: true
+          options:
+            description: API parameters (target, mode, match-field, match-severity, match-calendar, invert-match, comment); null removes one
+            type: dict
+            default: {}

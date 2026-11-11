@@ -157,6 +157,13 @@ resource "proxmox_virtual_environment_container" "lxc" {
 
   lifecycle {
     prevent_destroy = false
+    # Both are consumed only at creation and both force a replacement: the
+    # SSH key set (the ssh role owns authorized_keys after first boot) and the
+    # template reference, which changes whenever the template store moves.
+    ignore_changes = [
+      initialization[0].user_account[0].keys,
+      operating_system[0].template_file_id,
+    ]
   }
 }
 

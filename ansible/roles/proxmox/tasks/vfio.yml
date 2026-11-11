@@ -1,0 +1,184 @@
+---
+# Module options and blacklists are read from the initramfs at early boot, so
+# every change here refreshes it. Each file is removed again when its list is
+# emptied, which keeps a host without passthrough free of stale bindings.
+
+# A binding or blacklist for a managed device in a file this role does not
+# write (a hand-made predecessor) is a second source of truth that drifts on
+# its own. Such files are reported, never deleted: removing them is a one-time
+# operator step when a host is adopted. Read-only, so a check run sees them
+# too; it warns where a real run stops before writing anything.
+- name: PVE | Find unmanaged modprobe files that bind or blacklist managed devices
+  vars:
+    __pve_modprobe_patterns: >-
+      {{ (pve_vfio_ids | map('regex_escape')
+          | map('regex_replace', '^', '^[[:space:]]*options[[:space:]]+vfio-pci[[:space:]].*ids=[^[:space:]]*') | list)
+         + (pve_module_blacklist | map('regex_escape')
+            | map('regex_replace', '^', '^[[:space:]]*blacklist[[:space:]]+')
+            | map('regex_replace', '$', '([[:space:]]|$)') | list)
+         + (['^[[:space:]]*softdep[[:space:]]+[^[:space:]]+[[:space:]]+pre:[[:space:]].*vfio-pci'] if pve_vfio_ids | length > 0 else []) }}
+  ansible.builtin.command:
+    argv:
+      - find
+      - /etc/modprobe.d
+      - -maxdepth
+      - "1"
+      - -type
+      - f
+      - "!"
+      - -name
+      - vfio-pci.conf
+      - "!"
+      - -name
+      - blacklist-ansible.conf
+      - -exec
+      - grep
+      - -lE
+      - "{{ __pve_modprobe_patterns | join('|') }}"
+      - "{}"
+      - +
+  register: __pve_modprobe_foreign
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: pve_vfio_ids | length > 0 or pve_module_blacklist | length > 0
+
+- name: PVE | Report unmanaged modprobe files with competing bindings (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ __pve_modprobe_foreign.stdout_lines | join(', ') }} also bind or
+      blacklist devices this role manages; a real run stops until they are removed
+  when:
+    - ansible_check_mode
+    - __pve_modprobe_foreign.stdout_lines | default([]) | length > 0
+
+- name: PVE | Assert no unmanaged modprobe file competes with the managed binding
+  ansible.builtin.assert:
+    that: __pve_modprobe_foreign.stdout_lines | default([]) | length == 0
+    fail_msg: >-
+      {{ __pve_modprobe_foreign.stdout_lines | default([]) | join(', ') }} also bind or
+      blacklist devices this role manages (ids {{ pve_vfio_ids }}, modules
+      {{ pve_module_blacklist }}). Two files for one binding drift apart; remove the
+      hand-made file(s) on the host and rerun. This role never deletes files it did not write.
+    success_msg: "No competing modprobe files"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: PVE | Deploy vfio-pci device binding
+  when: pve_vfio_ids | length > 0
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/vfio-pci.conf
+    content: |
+      # Managed by Ansible - proxmox role
+      # Bind these devices to vfio-pci at boot for guest passthrough.
+      options vfio-pci ids={{ pve_vfio_ids | join(',') }}
+      {% for module in pve_vfio_softdeps %}
+      # vfio-pci claims the device before {{ module }} can.
+      softdep {{ module }} pre: vfio-pci
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: PVE | Update initramfs
+
+- name: PVE | Remove vfio-pci device binding
+  when: pve_vfio_ids | length == 0
+  ansible.builtin.file:
+    path: /etc/modprobe.d/vfio-pci.conf
+    state: absent
+  notify: PVE | Update initramfs
+
+- name: PVE | Load vfio modules at boot
+  when: pve_vfio_ids | length > 0
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/vfio.conf
+    content: |
+      vfio
+      vfio_iommu_type1
+      vfio_pci
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: PVE | Update initramfs
+
+- name: PVE | Remove vfio module loading
+  when: pve_vfio_ids | length == 0
+  ansible.builtin.file:
+    path: /etc/modules-load.d/vfio.conf
+    state: absent
+  notify: PVE | Update initramfs
+
+- name: PVE | Deploy module blacklist
+  when: pve_module_blacklist | length > 0
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/blacklist-ansible.conf
+    content: |
+      # Managed by Ansible - proxmox role
+      # Never loaded on the host; the hardware belongs to a guest.
+      {% for module in pve_module_blacklist %}
+      blacklist {{ module }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: PVE | Update initramfs
+
+- name: PVE | Remove module blacklist
+  when: pve_module_blacklist | length == 0
+  ansible.builtin.file:
+    path: /etc/modprobe.d/blacklist-ansible.conf
+    state: absent
+  notify: PVE | Update initramfs
+
+# Read-only: which driver holds each declared device right now. Before the
+# reboot that applies a new binding the host driver still owns it, so the
+# result is a warning while a reboot is pending and an assertion otherwise.
+- name: PVE | Read the driver bound to each passthrough device
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      lspci -Dnk -d "{{ item }}" | awk '/^[0-9a-f]+:/ {dev=$1} /Kernel driver in use/ {print dev, $NF}'
+    executable: /bin/bash
+  loop: "{{ pve_vfio_ids }}"
+  register: __pve_vfio_drivers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: PVE | Check whether a reboot is pending
+  ansible.builtin.stat:
+    path: /run/reboot-required
+  register: __pve_reboot_required
+
+- name: PVE | Report passthrough devices still held by a host driver
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ item.item }} is bound to {{ item.stdout_lines | join(', ') | default('nothing', true) }},
+      not vfio-pci; the binding applies at the next reboot
+  loop: "{{ __pve_vfio_drivers.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.stdout_lines | reject('search', ' vfio-pci$') | list | length > 0 or item.stdout_lines | length == 0
+    - ansible_check_mode or __pve_reboot_required.stat.exists
+
+- name: PVE | Assert every passthrough device is bound to vfio-pci
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines | length > 0
+      - item.stdout_lines | reject('search', ' vfio-pci$') | list | length == 0
+    fail_msg: >-
+      {{ item.item }} is bound to {{ item.stdout_lines | join(', ') | default('nothing', true) }}
+      after a reboot that should have applied the vfio binding. Check
+      /etc/modprobe.d/vfio-pci.conf, the initramfs and dmesg.
+    success_msg: "{{ item.item }} bound to vfio-pci"
+    quiet: true
+  loop: "{{ __pve_vfio_drivers.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - not ansible_check_mode
+    - not __pve_reboot_required.stat.exists

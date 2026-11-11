@@ -1,0 +1,63 @@
+---
+# Applied to the Proxmox VE hypervisors. Overrides project defaults that are
+# harmful on a hypervisor; the PVE installer owns those concerns.
+
+# Hypervisors carry no account with deployed keys; root is the management user.
+ansible_user: root
+
+swap_disable: false                  # all.yml disables swap; nas runs its LVM swap
+net_ntp_configure: false             # timesyncd would replace the installer's chrony
+net_dns_configure: false             # PVE writes resolv.conf; see pve_node_dns
+hostname_configure: false            # node name and /etc/hosts belong to the installer
+packages_fullupgrade: false          # PVE upgrades stay deliberate
+system_timezone: America/Chicago     # backup schedules are local time
+
+# /root/.ssh/authorized_keys is a symlink into /etc/pve/priv (pmxcfs). Append
+# in place: the authorized_key module cannot set ownership there.
+ssh_root_keys_follow: true
+
+# Neither host has a subscription.
+pve_remove_nag: true
+
+## API objects
+pve_api_password: "{{ lookup('env', 'UNIVERSAL_PASS') }}"
+pve_local_domain: "{{ lookup('env', 'LOCAL_DOMAIN') }}"
+
+pve_datacenter_options:
+  keyboard: en-us
+  console: xtermjs
+  email_from: "noreply@{{ pve_local_domain }}"
+
+pve_node_dns:
+  dns1: 10.10.10.1
+  search: admin.home.arpa
+
+pve_users:
+  - userid: pggm95@pve
+    email: "pggm95@{{ pve_local_domain }}"
+    password: "{{ lookup('env', 'UNIVERSAL_PASS') }}"
+  - userid: homepage@pve
+    tokens:
+      - tokenid: homepage
+        privsep: true
+
+pve_acls:
+  - { path: /, roleid: Administrator, type: user, ugid: pggm95@pve }
+  - { path: /, roleid: PVEAuditor, type: user, ugid: homepage@pve }
+  - { path: /, roleid: PVEAuditor, type: token, ugid: homepage@pve!homepage }
+
+pve_acme_account:
+  name: letsencrypt
+  contact: "admin@{{ pve_local_domain }}"
+  directory: https://acme-v02.api.letsencrypt.org/directory
+  tos: https://letsencrypt.org/documents/LE-SA-v1.8-July-06-2026.pdf
+
+pve_acme_plugin:
+  name: cf-local
+  api: cf
+  data:
+    CF_Token: "{{ lookup('env', 'CF_ACME_DNS_TOKEN') }}"
+
+pve_acme_domains:
+  - domain: "{{ inventory_hostname }}.{{ pve_local_domain }}"
+    plugin: cf-local

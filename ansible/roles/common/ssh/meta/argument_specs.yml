@@ -26,6 +26,15 @@ argument_specs:
         elements: str
         default: []
 
+      ssh_root_keys_follow:
+        description: |
+          Append keys to the target of a symlinked /root/.ssh/authorized_keys
+          in place. Proxmox VE links that file into /etc/pve/priv, where the
+          authorized_key module cannot set its ownership. Skipped under
+          --check, so a dry run shows no key changes on these hosts.
+        type: bool
+        default: false
+
       # ========================================================================
       # Authentication Configuration
       # ========================================================================

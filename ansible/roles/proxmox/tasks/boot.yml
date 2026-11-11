@@ -1,0 +1,41 @@
+---
+# grub-mkconfig sources /etc/default/grub first and then every
+# /etc/default/grub.d/*.cfg, so this drop-in overrides the stock value without
+# editing the distribution file. Never reboots: the new cmdline applies at the
+# next boot the operator schedules.
+#
+# proxmox-boot-tool hosts (the installer's default on a btrfs or ZFS root) take
+# their cmdline from /etc/kernel/cmdline, so a GRUB drop-in would be silently
+# ignored. This role does not manage that file: the default cmdline leaves such
+# a host alone, and anything else fails rather than pretending to apply.
+
+- name: PVE | Check for a proxmox-boot-tool managed bootloader
+  ansible.builtin.stat:
+    path: /etc/kernel/proxmox-boot-uuids
+  register: __pve_boot_uuids
+
+- name: PVE | Validate the kernel command line can be applied
+  when: __pve_boot_uuids.stat.exists
+  ansible.builtin.assert:
+    that: pve_kernel_cmdline == ['quiet']
+    fail_msg: >-
+      This host boots through proxmox-boot-tool, which this role does not
+      manage, so pve_kernel_cmdline would be ignored (got:
+      {{ pve_kernel_cmdline | join(' ') }}). Set it in /etc/kernel/cmdline by
+      hand and restore the default.
+    success_msg: "proxmox-boot-tool host: leaving the kernel command line alone"
+    quiet: true
+
+- name: PVE | Deploy the GRUB kernel command line
+  when: not __pve_boot_uuids.stat.exists
+  ansible.builtin.copy:
+    dest: /etc/default/grub.d/90-ansible.cfg
+    content: |
+      # Managed by Ansible - proxmox role
+      # Overrides GRUB_CMDLINE_LINUX_DEFAULT from /etc/default/grub.
+      GRUB_CMDLINE_LINUX_DEFAULT="{{ pve_kernel_cmdline | join(' ') }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: PVE | Update grub

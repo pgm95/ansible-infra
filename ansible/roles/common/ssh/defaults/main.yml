@@ -20,6 +20,7 @@
 # users in users_list with ssh_keys: true (exclusive=true).
 
 ssh_authorized_keys: [] # (list) SSH public keys for deployment
+ssh_root_keys_follow: false # (boolean) Append to a symlinked /root/.ssh/authorized_keys in place (Proxmox VE)
 
 # ============================================================================
 # Authentication Configuration

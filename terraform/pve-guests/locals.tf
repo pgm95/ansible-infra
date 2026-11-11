@@ -109,7 +109,7 @@ locals {
         { size = 4, mp = "/data", backup = true, floating = true, slot = 0 },
       ]
       network = {
-        bridge      = "vmbr3"
+        bridge      = "vmbr0"
         vlan_id     = 40
         address     = "dhcp"
         mac_address = "BC:24:11:59:A4:74"
@@ -195,7 +195,7 @@ locals {
         { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 0 },
       ]
       network = {
-        bridge      = "vmbr3"
+        bridge      = "vmbr0"
         vlan_id     = 40
         model       = "virtio"
         mac_address = "BC:24:11:0F:1B:77"
@@ -276,7 +276,7 @@ locals {
         { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 1 },
       ]
       network = {
-        bridge      = "vmbr3"
+        bridge      = "vmbr0"
         vlan_id     = 40
         model       = "virtio"
         mac_address = "BC:24:11:78:A4:11"
@@ -350,7 +350,7 @@ locals {
         { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true },
       ]
       network = {
-        bridge      = "vmbr3"
+        bridge      = "vmbr0"
         vlan_id     = 40
         model       = "virtio"
         mac_address = "BC:24:11:91:45:33"
@@ -370,6 +370,83 @@ locals {
   # ---------------------------------------------------------------------------
   # env_scope filtering | Resources without env_scope set will match both.
   # ---------------------------------------------------------------------------
+
+  # ---------------------------------------------------------------------------
+  # PCI and USB Mappings
+  # ---------------------------------------------------------------------------
+  # Hardware names guests attach by. A mapping may exist without a consumer.
+  # existing marks a mapping that predates Terraform on the node and is
+  # imported instead of created; importing one that is not there fails the plan.
+
+  pci_mapping_definitions = {
+    B50 = {
+      env_scope = "prod"
+      existing  = true
+      map = [
+        { id = "8086:e212", iommu_group = 27, path = "0000:c9:00.0", subsystem_id = "8086:1114" },
+      ]
+    }
+    Wi-Fi = {
+      env_scope = "dev"
+      existing  = true
+      map = [
+        { id = "14c3:0616", iommu_group = 17, path = "0000:04:00.0", subsystem_id = "14c3:c616" },
+      ]
+    }
+  }
+
+  usb_mapping_definitions = {
+    Bluetooth = {
+      env_scope = "dev"
+      existing  = true
+      map = [
+        { id = "0e8d:c616", path = "1-5" },
+      ]
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # Backup Jobs
+  # ---------------------------------------------------------------------------
+  # guests name entries in the definitions above, so a replaced guest is put
+  # back in the job by the next apply. extra_vmids covers guests not managed
+  # here.
+
+  backup_job_definitions = {
+    prod = {
+      env_scope   = "prod"
+      schedule    = "03:00"
+      storage     = "zfs-cold"
+      guests      = ["docker-lxc", "swarm-vm", "swarm-gpu"]
+      extra_vmids = ["100"]
+      fleecing    = { enabled = true, storage = "zfs-vm" }
+      notes       = "{{guestname}}"
+      prune       = { keep-last = "3" }
+    }
+  }
+
+  active_pci_mappings = {
+    for name, cfg in local.pci_mapping_definitions :
+    name => cfg
+    if lookup(cfg, "env_scope", terraform.workspace) == terraform.workspace
+  }
+
+  active_usb_mappings = {
+    for name, cfg in local.usb_mapping_definitions :
+    name => cfg
+    if lookup(cfg, "env_scope", terraform.workspace) == terraform.workspace
+  }
+
+  active_backup_jobs = {
+    for name, cfg in local.backup_job_definitions :
+    name => cfg
+    if lookup(cfg, "env_scope", terraform.workspace) == terraform.workspace
+  }
+
+  guest_vm_ids = {
+    for name, cfg in merge(local.lxc_definitions, local.vm_definitions) :
+    name => tostring(cfg.vm_id)
+  }
 
   active_lxc = {
     for name, cfg in local.lxc_definitions :

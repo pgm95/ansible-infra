@@ -1,0 +1,96 @@
+---
+- name: PVE | Validate ACME configuration
+  ansible.builtin.assert:
+    that:
+      - pve_acme_account.name is defined
+      - pve_acme_plugin.name is defined
+      - pve_acme_plugin.data | dict2items | rejectattr('value') | list | length == 0
+    fail_msg: >-
+      pve_acme_domains is set but pve_acme_account or pve_acme_plugin is
+      incomplete, or a plugin credential is empty. Check the token in
+      .secrets/shared.sops.yaml.
+    success_msg: "Validated: ACME configuration"
+    quiet: true
+  no_log: true
+
+- name: PVE | Read existing ACME accounts
+  community.proxmox.proxmox_acme_accounts_info:
+  delegate_to: localhost
+  register: __pve_acme_accounts
+  check_mode: false
+
+- name: PVE | Record whether the ACME account exists
+  ansible.builtin.set_fact:
+    __pve_acme_account_exists: "{{ pve_acme_account.name in __pve_acme_accounts.accounts }}"
+
+# The CA does not return the contact, so the module would rewrite it on every
+# run. Send it only when registering a new account.
+- name: PVE | Manage the ACME account
+  community.proxmox.proxmox_acme_account:
+    name: "{{ pve_acme_account.name }}"
+    contact: "{{ pve_acme_account.contact if not __pve_acme_account_exists else omit }}"
+    directory: "{{ pve_acme_account.directory }}"
+    tos: "{{ pve_acme_account.tos }}"
+  delegate_to: localhost
+
+# The module compares the data with the live plugin, so a rotated token is
+# pushed on the next run with no version to bump.
+- name: PVE | Manage the ACME DNS plugin
+  community.proxmox.proxmox_acme_plugin_dns:
+    name: "{{ pve_acme_plugin.name }}"
+    plugin: "{{ pve_acme_plugin.api }}"
+    data: "{{ pve_acme_plugin.data }}"
+    state: present
+  delegate_to: localhost
+  no_log: true
+
+# The module cannot parse the bare domain PVE stores in acmedomainN, so it sees
+# no domains and would order a new certificate on every run, into the CA's rate
+# limits. It only runs when the node's config or served certificate is wrong.
+- name: PVE | Read node ACME configuration
+  ansible.builtin.command:
+    cmd: "pvesh get /nodes/{{ ansible_facts['hostname'] }}/config --output-format json"
+  register: __pve_node_config
+  changed_when: false
+  check_mode: false
+
+- name: PVE | Read node certificates
+  ansible.builtin.command:
+    cmd: "pvesh get /nodes/{{ ansible_facts['hostname'] }}/certificates/info --output-format json"
+  register: __pve_node_certificates
+  changed_when: false
+  check_mode: false
+
+- name: PVE | Compute certificate drift
+  ansible.builtin.set_fact:
+    __pve_acme_config: "{{ __pve_node_config.stdout | from_json }}"
+    __pve_acme_san: >-
+      {{ __pve_node_certificates.stdout | from_json | selectattr('filename', 'equalto', 'pveproxy-ssl.pem')
+         | map(attribute='san') | first | default([]) }}
+
+- name: PVE | Compare certificate domains
+  ansible.builtin.set_fact:
+    __pve_acme_drift: true
+  vars:
+    __pve_acme_entry: "{{ __pve_acme_config.get('acmedomain' ~ ansible_loop.index0, '') | regex_replace('^domain=', '') }}"
+  loop: "{{ pve_acme_domains }}"
+  loop_control:
+    extended: true
+    label: "{{ item.domain }}"
+  when: >-
+    __pve_acme_entry != item.domain ~ ',plugin=' ~ item.plugin
+    or item.domain not in __pve_acme_san
+    or __pve_acme_config.get('acme', '') != 'account=' ~ pve_acme_account.name
+
+- name: PVE | Manage the node certificate
+  community.proxmox.proxmox_acme_certificate:
+    node_name: "{{ ansible_facts['hostname'] }}"
+    account: "{{ pve_acme_account.name }}"
+    domains: "{{ pve_acme_domains }}"
+    state: present
+    # PVE refuses to order over an existing pveproxy-ssl.pem (a certificate for
+    # a previous domain, or an uploaded one) unless forced. The drift guard
+    # above is what keeps this from ordering on every run.
+    force: true
+  delegate_to: localhost
+  when: __pve_acme_drift | default(false) | bool

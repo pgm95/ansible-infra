@@ -1,0 +1,56 @@
+---
+- name: PVE | Read existing users
+  community.proxmox.proxmox_user_info:
+  delegate_to: localhost
+  register: __pve_user_info
+  check_mode: false
+
+- name: PVE | Record existing users
+  ansible.builtin.set_fact:
+    __pve_existing_users: "{{ __pve_user_info.proxmox_users | map(attribute='userid') | list }}"
+
+# The module cannot tell whether a password differs, so it rewrites one on
+# every run. Passing it only for a new user keeps it an initial value.
+- name: PVE | Manage users and API tokens
+  community.proxmox.proxmox_user:
+    userid: "{{ item.userid }}"
+    email: "{{ item.email | default(omit) }}"
+    password: "{{ item.password if item.userid not in __pve_existing_users else omit }}"
+    tokens: "{{ item.tokens | default([]) }}"
+  delegate_to: localhost
+  loop: "{{ pve_users }}"
+  loop_control:
+    label: "{{ item.userid }}"
+  register: __pve_users_result
+  no_log: true
+
+# Proxmox returns a token secret once, at creation. Keep it outside the repo's
+# tracked files for the consumer to pick up.
+- name: PVE | Ensure the token output directory exists
+  ansible.builtin.file:
+    path: "{{ pve_token_output_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  when: __pve_users_result.results | selectattr('secrets', 'defined') | selectattr('secrets') | list | length > 0
+
+- name: PVE | Save new API token secrets
+  ansible.builtin.include_tasks: token_secret.yml
+  loop: "{{ __pve_users_result.results | selectattr('secrets', 'defined') | selectattr('secrets') | list }}"
+  loop_control:
+    loop_var: __pve_user_result
+    label: "{{ __pve_user_result.item.userid }}"
+
+# Not supported by the module under --check, so a dry run does not preview ACLs.
+- name: PVE | Manage ACLs
+  community.proxmox.proxmox_access_acl:
+    path: "{{ item.path }}"
+    roleid: "{{ item.roleid }}"
+    type: "{{ item.type }}"
+    ugid: "{{ item.ugid }}"
+    state: present
+  delegate_to: localhost
+  loop: "{{ pve_acls }}"
+  loop_control:
+    label: "{{ item.path }} {{ item.ugid }} {{ item.roleid }}"
+  when: not ansible_check_mode

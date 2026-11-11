@@ -2,11 +2,32 @@
 
 ["site:deploy"]
 description = " "  # "Create and provision all hosts"
+# Hypervisor first: storage, delegation and bind sources must exist before
+# tf:apply creates any guest on it.
 run = [
+  { task = "pve:deploy" },
   "mise run --yes tf:apply",
   { tasks = ["lxc:deploy", "vm:deploy", "vps:deploy"] },
   { task = "swarm:deploy" }
 ]
+
+# ================================================================================
+
+["pve:deploy"]
+raw_args = true
+description = " "  # "Configure Proxmox VE hosts"
+run = "ansible-playbook ansible/playbooks/pve.yml"
+
+["pve:check"]
+raw_args = true
+description = " "  # "Dry-run Proxmox VE host configuration"
+run = "ansible-playbook ansible/playbooks/pve.yml --check --diff"
+
+["pve:first-run"]
+raw = true
+raw_args = true
+description = " "  # "First-time PVE host deployment with root password authentication"
+run = "ansible-playbook ansible/playbooks/pve.yml --ask-pass --user root"
 
 # ================================================================================
 

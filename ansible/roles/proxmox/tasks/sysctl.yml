@@ -1,0 +1,14 @@
+---
+# Debian 13 systemd-sysctl no longer reads /etc/sysctl.conf; only sysctl.d
+# drop-ins apply at boot. The module also sets each value live.
+
+- name: PVE | Apply kernel parameters
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-ansible-pve.conf
+    sysctl_set: true
+    state: present
+  loop: "{{ pve_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

@@ -1,0 +1,91 @@
+---
+# ============================================================================
+# ZFS Role - Argument Specifications
+# ============================================================================
+# Provides IDE autocompletion and validation for role variables
+# Run: ansible-doc -t role roles/storage/zfs
+
+argument_specs:
+  main:
+    short_description: Configure ZFS on a host that already has it
+    description:
+      - Asserts the hostid, manages the ARC ceiling and floor, enables the
+        per-pool boot import unit and imports declared pools now, asserts
+        pool health and the compatibility property, creates datasets and
+        enforces their properties and root ownership, and where declared
+        schedules scrubs and trims with systemd timers and manages ZED
+      - Installs no packages and never creates or destroys pools
+      - Never forces an import; a pool last accessed by another hostid fails
+        the play with the offending hostid
+
+    options:
+      zfs_hostid:
+        description: Expected content of /etc/hostid as 8 hex digits. Empty leaves it unchecked
+        type: str
+        default: ""
+      zfs_arc_max_gib:
+        description: ARC ceiling in GiB, applied live and at boot. 0 leaves it unmanaged
+        type: int
+        default: 0
+      zfs_arc_min_gib:
+        description: ARC floor in GiB. 0 leaves the module default
+        type: int
+        default: 0
+      zfs_import_pools:
+        description: Pools imported at boot and now; each must end up ONLINE
+        type: list
+        elements: str
+        default: []
+      zfs_import_readonly:
+        description: Import missing pools read-only. A rehearsal switch, never persisted
+        type: bool
+        default: false
+      zfs_pool_compatibility:
+        description: Expected compatibility property per pool, asserted only
+        type: dict
+        default: {}
+      zfs_trim_pools:
+        description: Pools that get the monthly trim timer and are taken from the packaged cron
+        type: list
+        elements: str
+        default: []
+      zfs_datasets:
+        description: Datasets to create and keep in the declared state
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Dataset name including the pool
+            type: str
+            required: true
+          properties:
+            description: zfs properties enforced on the dataset (creation-only ones warn when they differ)
+            type: dict
+            default: {}
+          owner:
+            description: Owner of the dataset root (uid or name), applied non-recursively
+            type: raw
+          group:
+            description: Group of the dataset root (gid or name), applied non-recursively
+            type: raw
+          mode:
+            description: Mode of the dataset root, applied non-recursively
+            type: str
+      zfs_shares_off:
+        description: Force sharenfs=off and sharesmb=off on every dataset of a managed pool
+        type: bool
+        default: false
+      zfs_scrub_pools:
+        description: Pools that get the monthly scrub timer and are taken from the packaged cron
+        type: list
+        elements: str
+        default: []
+      zfs_zed_enabled:
+        description: Render zed.rc from zfs_zed_settings and keep ZED running
+        type: bool
+        default: false
+      zfs_zed_settings:
+        description: ZED_* settings making up zed.rc; anything not listed is ZED's default
+        type: dict
+        default: {}

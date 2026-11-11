@@ -1,0 +1,72 @@
+---
+# An unprivileged container may only map host ids that root has been
+# delegated in /etc/subuid and /etc/subgid. The default range comes from the
+# PVE installer; each passthrough id is a single-id delegation so a guest can
+# own host data (bind mounts) under the same number. Lines are added
+# individually, so delegations made outside this role stay untouched.
+
+- name: PVE | Delegate the default container id range to root
+  ansible.builtin.lineinfile:
+    path: "/etc/{{ item }}"
+    line: "root:100000:65536"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  loop: [subuid, subgid]
+
+- name: PVE | Delegate passthrough ids to root
+  ansible.builtin.lineinfile:
+    path: "/etc/{{ item.1 }}"
+    line: "root:{{ item.0.uid if item.1 == 'subuid' else item.0.gid }}:1"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  loop: "{{ pve_passthrough_ids | product(['subuid', 'subgid']) | list }}"
+  loop_control:
+    label: "{{ item.1 }} {{ item.0.uid if item.1 == 'subuid' else item.0.gid }}"
+
+# Terraform writes lxc.idmap from idmap_uid/idmap_gid in terraform/pve-guests/locals.tf
+# with no knowledge of what the host delegates. A container mapping a host id
+# outside the delegation fails to start, so catch the mismatch here, where both
+# sides are visible. Raw lxc.idmap lines (u|g, container id, host id, size)
+# are valid inside the default range or as a single passthrough id.
+- name: PVE | Find container idmap entries outside the delegation
+  ansible.builtin.shell:
+    cmd: |
+      shopt -s nullglob
+      confs=(/etc/pve/lxc/*.conf)
+      [ -e "${confs[0]:-}" ] || exit 0
+      awk -v uids="{{ pve_passthrough_ids | map(attribute='uid') | join(',') }}" \
+          -v gids="{{ pve_passthrough_ids | map(attribute='gid') | join(',') }}" '
+        BEGIN {
+          n = split(uids, a, ","); for (i = 1; i <= n; i++) U[a[i]] = 1
+          n = split(gids, b, ","); for (i = 1; i <= n; i++) G[b[i]] = 1
+        }
+        /^lxc\.idmap[:=]/ {
+          line = $0
+          sub(/^lxc\.idmap[:=][ \t]*/, "", line)
+          split(line, f, /[ \t]+/)
+          host = f[3] + 0; size = f[4] + 0
+          if (host >= 100000 && host + size <= 165536) next
+          if (size == 1 && ((f[1] == "u" && (f[3] in U)) || (f[1] == "g" && (f[3] in G)))) next
+          print FILENAME ": " line
+        }' "${confs[@]}"
+    executable: /bin/bash
+  register: __pve_idmap_violations
+  changed_when: false
+  check_mode: false
+
+- name: PVE | Assert container idmaps stay inside the delegation
+  ansible.builtin.assert:
+    that: __pve_idmap_violations.stdout_lines | length == 0
+    fail_msg: >-
+      Containers map host ids this host does not delegate:
+      {{ __pve_idmap_violations.stdout_lines | join('; ') }}. Add the id to
+      pve_passthrough_ids in host_vars or fix idmap_uid/idmap_gid in
+      terraform/pve-guests/locals.tf.
+    success_msg: "Container idmaps inside the delegation"
+    quiet: true

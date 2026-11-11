@@ -1,0 +1,47 @@
+---
+# Proxmox host role handlers. Boot artefacts are rebuilt here, never rebooted:
+# the reboot stays an operator decision.
+
+- name: PVE | Update grub
+  ansible.builtin.command: update-grub
+  when: not ansible_check_mode
+  changed_when: true
+  notify: PVE | Mark reboot required
+
+- name: PVE | Update initramfs
+  ansible.builtin.command: update-initramfs -u -k all
+  when: not ansible_check_mode
+  changed_when: true
+  notify: PVE | Mark reboot required
+
+# The apt module has no reinstall option. The package list comes from nag.yml
+# (the mobile UI package is optional).
+- name: PVE | Reinstall UI packages
+  ansible.builtin.command: # noqa: command-instead-of-module
+    argv: "{{ ['apt-get', 'install', '-y', '--reinstall'] + _pve_nag_ui_packages }}"
+  when:
+    - not ansible_check_mode
+    - _pve_nag_ui_packages | length > 0
+  changed_when: true
+  notify: PVE | Restart pveproxy
+
+- name: PVE | Restart pveproxy
+  ansible.builtin.systemd:
+    name: pveproxy
+    state: restarted
+
+# Same marker Debian's packages leave, so existing tooling (motd, needrestart)
+# reports it.
+- name: PVE | Write reboot-required marker
+  ansible.builtin.copy:
+    dest: /run/reboot-required
+    content: "*** System restart required ***\n"
+    owner: root
+    group: root
+    mode: "0644"
+  listen: PVE | Mark reboot required
+
+- name: PVE | Warn that a reboot is required
+  ansible.builtin.debug:
+    msg: "WARNING: {{ inventory_hostname }} boot configuration changed; reboot to apply"
+  listen: PVE | Mark reboot required

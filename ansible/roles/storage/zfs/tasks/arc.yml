@@ -1,0 +1,67 @@
+---
+# The ARC defaults to most of RAM. On a hypervisor that competes with guest
+# memory; on a storage guest with Samba, NFS and PBS it competes with the
+# services. Written for the next boot and applied to the running module,
+# which shrinks the ARC gradually without a reboot. A floor keeps metadata
+# cached under pressure from one-pass workloads (verify, streaming).
+
+- name: ZFS | Deploy the ARC limits for the next boot
+  when: zfs_arc_max_gib | int > 0
+  vars:
+    __zfs_arc_max: "{{ (zfs_arc_max_gib | int * 1024 * 1024 * 1024) | string }}"
+    __zfs_arc_min: "{{ (zfs_arc_min_gib | int * 1024 * 1024 * 1024) | string }}"
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/zfs.conf
+    content: |
+      # Managed by Ansible - storage/zfs role
+      # ARC ceiling: {{ zfs_arc_max_gib }} GiB{% if zfs_arc_min_gib | int > 0 %}, floor: {{ zfs_arc_min_gib }} GiB{% endif %}
+
+      options zfs zfs_arc_max={{ __zfs_arc_max }}{% if zfs_arc_min_gib | int > 0 %} zfs_arc_min={{ __zfs_arc_min }}{% endif %}
+
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: ZFS | Update initramfs
+
+- name: ZFS | Apply the ARC limits to the running module
+  when: zfs_arc_max_gib | int > 0
+  vars:
+    __zfs_arc_params:
+      - { name: zfs_arc_max, value: "{{ (zfs_arc_max_gib | int * 1024 * 1024 * 1024) | string }}" }
+      - { name: zfs_arc_min, value: "{{ (zfs_arc_min_gib | int * 1024 * 1024 * 1024) | string }}" }
+  block:
+    - name: ZFS | Read the running ARC parameters
+      ansible.builtin.command:
+        cmd: "cat /sys/module/zfs/parameters/{{ item.name }}"
+      loop: "{{ __zfs_arc_params }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: __zfs_arc_running
+      changed_when: false
+      check_mode: false
+
+    - name: ZFS | Report ARC drift (check mode)
+      when:
+        - ansible_check_mode
+        - item.stdout != item.item.value
+        - item.item.name == 'zfs_arc_max' or zfs_arc_min_gib | int > 0
+      ansible.builtin.debug:
+        msg: "{{ item.item.name }} would change live: {{ item.stdout }} -> {{ item.item.value }}"
+      loop: "{{ __zfs_arc_running.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    # Order matters: the module rejects a min above the current max, so the
+    # ceiling is written first when it rises and the floor first when it falls.
+    - name: ZFS | Write the ARC parameters
+      when:
+        - not ansible_check_mode
+        - item.stdout != item.item.value
+        - item.item.name == 'zfs_arc_max' or zfs_arc_min_gib | int > 0
+      ansible.builtin.shell:
+        cmd: "echo {{ item.item.value }} > /sys/module/zfs/parameters/{{ item.item.name }}"
+      changed_when: true
+      loop: "{{ __zfs_arc_running.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"

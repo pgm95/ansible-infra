@@ -1,0 +1,60 @@
+---
+# ============================================================================
+# ZFS Role - User-Configurable Variables
+# ============================================================================
+# Variable naming convention:
+#   __var      = Internal (computed/consumed within single task file)
+#   _var       = Interface (passed between tasks/templates/handlers)
+#   role_var   = Role output (computed, used across task files)
+#
+# Purpose: own ZFS configuration on a host that already has ZFS: the hostid,
+# the ARC ceiling, boot-time pool import, pool health and compatibility,
+# datasets and their properties, and on request scrub and trim timers and ZED. Installs
+# nothing: ZFS arrives with the platform (the PVE installer on a hypervisor,
+# the Proxmox kernel the pbs role brings to a guest). A host that declares no
+# pools and no ARC ceiling is a no-op, so a dev twin without ZFS needs no
+# special casing.
+#
+# Pools are never created or destroyed here; the role imports an existing
+# pool and refuses to force an import that another system last touched.
+
+# ============================================================================
+# Identity
+# ============================================================================
+
+zfs_hostid: "" # (string) Expected /etc/hostid as 8 hex digits; empty leaves it unchecked
+
+# ============================================================================
+# ARC
+# ============================================================================
+
+zfs_arc_max_gib: 0 # (integer) ARC ceiling in GiB. 0 leaves the ARC unmanaged
+zfs_arc_min_gib: 0 # (integer) ARC floor in GiB (metadata survives pressure). 0 leaves the module default
+
+# ============================================================================
+# Pools
+# ============================================================================
+
+zfs_import_pools: [] # (list) Pools imported at boot (zfs-import@<pool>) and now; must end up ONLINE
+zfs_import_readonly: false # (boolean) Import missing pools read-only (migration rehearsal); never persists
+zfs_pool_compatibility: {} # (dict) pool -> expected compatibility property value, asserted only
+
+# ============================================================================
+# Datasets
+# ============================================================================
+
+zfs_datasets: [] # (list) {name, properties, owner, group, mode}. Created if absent, properties enforced
+zfs_shares_off: false # (boolean) Force sharenfs=off and sharesmb=off on every dataset of a managed pool (for hosts where other roles own sharing)
+
+# ============================================================================
+# Maintenance
+# ============================================================================
+# Nothing is scheduled or configured unless declared: an empty list leaves the
+# packaged cron job (scrub on the second Sunday, trim on the first) in charge
+# of that pool, and an unmanaged ZED keeps the packaged zed.rc. A pool listed
+# here gets the systemd timer and is taken away from the cron job.
+
+zfs_scrub_pools: [] # (list) Pools that get the monthly scrub timer
+zfs_trim_pools: [] # (list) Pools on SSDs that get the monthly trim timer
+zfs_zed_enabled: false # (boolean) Render zed.rc from zfs_zed_settings and keep ZED running
+zfs_zed_settings: {} # (dict) ZED_* settings, the whole content of zed.rc; anything not listed is ZED's own default

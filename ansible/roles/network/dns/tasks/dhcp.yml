@@ -153,6 +153,6 @@
     fail_msg: >-
       FQDN {{ ansible_facts.fqdn }} does not match the DHCP domain
       {{ __dns_search | first }}. Check the guest's declared segment domain in
-      terraform/locals.tf against the DHCP server's domain for this segment.
+      terraform/pve-guests/locals.tf against the DHCP server's domain for this segment.
     success_msg: "FQDN {{ ansible_facts.fqdn }} matches the DHCP domain"
     quiet: true

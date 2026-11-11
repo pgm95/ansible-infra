@@ -1,0 +1,151 @@
+---
+# ============================================================================
+# Proxmox Host Role
+# ============================================================================
+# Everything on the hypervisor that does not exist to serve guests: the Debian
+# root and the host-level API objects. ZFS itself (ARC, pools, datasets) is
+# the storage/zfs role's; this role only consumes pools through storages.
+# Guests, and the PCI/USB mappings and backup jobs that reference them,
+# belong to terraform/pve-guests.
+
+# ============================================================================
+# Pre-Configuration Validation
+# ============================================================================
+# Every phase depends on knowing this is a PVE 9 host, so the preamble carries
+# every phase tag.
+
+- name: PVE | Validate host
+  tags:
+    - pve_host_repos
+    - pve_host_boot
+    - pve_host_vfio
+    - pve_host_sysctl
+    - pve_host_idmap
+    - pve_host_mounts
+    - pve_host_nag
+    - pve_host_storage
+    - pve_host_datacenter
+    - pve_host_access
+    - pve_host_acme
+    - pve_host_notifications
+  block:
+    - name: PVE | Read pve-manager package state
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, -f, "${Status}|${Version}", pve-manager]
+      register: __pve_manager_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: PVE | Validate Debian 13 with pve-manager installed
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Debian'
+          - ansible_facts['distribution_major_version'] == '13'
+          - __pve_manager_status.stdout.split('|') | first == 'install ok installed'
+        fail_msg: >-
+          This role configures Proxmox VE 9 hosts only (got:
+          {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_major_version'] }},
+          pve-manager '{{ __pve_manager_status.stdout.split('|') | first | default('absent', true) }}').
+        success_msg: "Validated: Debian {{ ansible_facts['distribution_major_version'] }} with pve-manager"
+        quiet: true
+
+    # Each PVE minor release pairs with one Ceph release (9.0 and 9.1 squid,
+    # 9.2 tentacle); the repository manager offers both, the role follows the
+    # installed pve-manager unless pve_repo_ceph_release pins one.
+    - name: PVE | Record the PVE version and its Ceph release
+      vars:
+        __pve_version: "{{ __pve_manager_status.stdout.split('|') | last }}"
+      ansible.builtin.set_fact:
+        _pve_manager_version: "{{ __pve_version }}"
+        _pve_ceph_release: >-
+          {{ pve_repo_ceph_release if pve_repo_ceph_release | length > 0
+             else ('ceph-tentacle' if __pve_version.split('.')[1] | int >= 2 else 'ceph-squid') }}
+
+    - name: PVE | Validate configuration values
+      ansible.builtin.assert:
+        that:
+          - pve_kernel_cmdline | length > 0
+          - pve_vfio_ids | select('match', '^[0-9a-f]{4}:[0-9a-f]{4}$') | list | length == pve_vfio_ids | length
+          - pve_vfio_softdeps | length == 0 or pve_vfio_ids | length > 0
+          - pve_passthrough_ids | rejectattr('uid', 'defined') | list | length == 0
+          - pve_passthrough_ids | rejectattr('gid', 'defined') | list | length == 0
+          - pve_bind_sources | rejectattr('path', 'match', '^/') | list | length == 0
+        fail_msg: >-
+          Invalid proxmox configuration. Check that pve_kernel_cmdline is
+          not empty, pve_vfio_ids are lowercase vendor:device pairs (got:
+          {{ pve_vfio_ids }}), pve_vfio_softdeps come with pve_vfio_ids,
+          every pve_passthrough_ids entry
+          has uid and gid, and every pve_bind_sources path is absolute.
+        success_msg: "Validated: proxmox configuration"
+        quiet: true
+
+# ============================================================================
+# Phases
+# ============================================================================
+
+- name: PVE | APT repositories
+  ansible.builtin.import_tasks: repos.yml
+  tags: [pve_host_repos]
+
+- name: PVE | Kernel command line
+  ansible.builtin.import_tasks: boot.yml
+  tags: [pve_host_boot]
+
+- name: PVE | PCI passthrough modules
+  ansible.builtin.import_tasks: vfio.yml
+  tags: [pve_host_vfio]
+
+- name: PVE | Kernel parameters
+  ansible.builtin.import_tasks: sysctl.yml
+  tags: [pve_host_sysctl]
+
+- name: PVE | Unprivileged LXC identity
+  ansible.builtin.import_tasks: idmap.yml
+  tags: [pve_host_idmap]
+
+- name: PVE | Bind mount sources
+  ansible.builtin.import_tasks: mounts.yml
+  tags: [pve_host_mounts]
+
+- name: PVE | Subscription nag
+  ansible.builtin.import_tasks: nag.yml
+  tags: [pve_host_nag]
+
+# ============================================================================
+# API Objects
+# ============================================================================
+# Modules run from the controller against the PVE API. pvesh tasks in these
+# files stay on the host.
+
+- name: PVE | Manage API objects
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ inventory_hostname }}"
+      api_user: "{{ pve_api_user }}"
+      api_password: "{{ pve_api_password }}"
+      validate_certs: false
+  block:
+    - name: PVE | Storage
+      ansible.builtin.import_tasks: storage.yml
+      when: pve_storages | length > 0
+      tags: [pve_host_storage]
+
+    - name: PVE | Datacenter and node options
+      ansible.builtin.import_tasks: datacenter.yml
+      tags: [pve_host_datacenter]
+
+    - name: PVE | Users, tokens and ACLs
+      ansible.builtin.import_tasks: access.yml
+      when: pve_users | length > 0
+      tags: [pve_host_access]
+
+    - name: PVE | ACME
+      ansible.builtin.import_tasks: acme.yml
+      when: pve_acme_domains | length > 0
+      tags: [pve_host_acme]
+
+- name: PVE | Notifications
+  ansible.builtin.import_tasks: notifications.yml
+  when: pve_notification_targets | length > 0 or pve_notification_matchers | length > 0
+  tags: [pve_host_notifications]

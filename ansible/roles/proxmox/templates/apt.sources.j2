@@ -1,0 +1,12 @@
+# Managed by Ansible - proxmox role
+{% for source in item.value %}
+{% if not loop.first %}
+
+{% endif %}
+Types: deb
+URIs: {{ source.uris }}
+Suites: {{ source.suites }}
+Components: {{ source.components }}
+Signed-By: {{ source.signed_by }}
+Enabled: {{ source.enabled | bool | ternary('yes', 'no') }}
+{% endfor %}

@@ -1,0 +1,7 @@
+# Managed by Ansible - storage/zfs role
+# ZFS Event Daemon configuration, sourced as shell. Zedlets are enabled by the
+# symlinks the package installs in this directory; a setting that is not
+# listed here keeps ZED's built-in default.
+{% for key, value in zfs_zed_settings.items() if value is not none %}
+{{ key }}={{ value | string | quote }}
+{% endfor %}

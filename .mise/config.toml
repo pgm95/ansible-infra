@@ -54,7 +54,7 @@ run = [
   "mise x -- pre-commit install --config {{ env.PROJECT_CONFIGS_DIR }}/pre-commit.yaml",
   "mkdir -p {{ env.ANSIBLE_HOME }}/collections",
   "mise x -- ansible-galaxy collection install -r ansible/requirements.yml --force -p {{ env.ANSIBLE_HOME }}/collections",
-  "cd terraform && mise x -- terraform init && (mise x -- terraform workspace new {{ env.TF_WORKSPACE }} || true)"
+  "cd terraform/pve-guests && mise x -- terraform init && (mise x -- terraform workspace new {{ env.TF_WORKSPACE }} || true)"
 ]
 
 [tasks."env:clean"]

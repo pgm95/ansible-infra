@@ -1,0 +1,86 @@
+---
+# Storage definitions are host foundations: guests only consume them. Each
+# entry passes its options under the module argument matching its type. A
+# remote target (nfs, pbs) is defined whether or not it answers right now:
+# PVE marks it inactive until it does.
+#
+# The module compares its sorted content list with PVE's unsorted string, so it
+# would rewrite every storage on every run. Drift is computed here instead, and
+# update stays off unless there is some. A missing storage is created either way.
+
+- name: PVE | Read storage definitions
+  ansible.builtin.command:
+    cmd: pvesh get /storage --output-format json
+  register: __pve_storage_live
+  changed_when: false
+  check_mode: false
+
+- name: PVE | Compute storage drift
+  ansible.builtin.set_fact:
+    __pve_storage_drift: "{{ __pve_storage_drift | default([]) + [item.name] }}"
+  vars:
+    __pve_live: "{{ __pve_storage_live.stdout | from_json | selectattr('storage', 'equalto', item.name) | first | default({}) }}"
+  loop: "{{ pve_storages }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    __pve_live.get('content', '').split(',') | sort != item.content | sort
+    or __pve_live.get('disable', 0) | bool != item.disable | default(false) | bool
+    or (item.options.is_mountpoint is defined and __pve_live.get('is_mountpoint', '') != item.options.is_mountpoint)
+    or (item.type in ['nfs', 'pbs'] and __pve_live.get('server', '') != item.options.server)
+    or (item.type == 'pbs' and __pve_live.get('datastore', '') != item.options.datastore)
+    or (item.type == 'pbs' and __pve_live.get('username', '') != item.options.username)
+    or (item.type == 'pbs' and __pve_live.get('fingerprint', '') | lower != item.options.fingerprint | default('') | lower)
+    or (item.type == 'nfs' and __pve_live.get('export', '') != item.options.export)
+
+# PVE fixes some parameters at creation (the server of a remote storage, the
+# datastore and export among them) and refuses to update them, so a storage
+# whose fixed value changed is removed and created again. The guests' volumes
+# are untouched: a remote storage holds no local state and a backup job keeps
+# its storage name.
+- name: PVE | Find storages whose fixed parameters changed
+  ansible.builtin.set_fact:
+    __pve_storage_recreate: "{{ __pve_storage_recreate | default([]) + [item.name] }}"
+  vars:
+    __pve_live: "{{ __pve_storage_live.stdout | from_json | selectattr('storage', 'equalto', item.name) | first | default({}) }}"
+  loop: "{{ pve_storages }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    __pve_live | length > 0
+    and ((item.type in ['nfs', 'pbs'] and __pve_live.get('server', '') != item.options.server)
+         or (item.type == 'pbs' and __pve_live.get('datastore', '') != item.options.datastore)
+         or (item.type == 'nfs' and __pve_live.get('export', '') != item.options.export))
+
+- name: PVE | Report storages to recreate (check mode)
+  ansible.builtin.debug:
+    msg: "Storage {{ item }} would be removed and created again (a fixed parameter changed)"
+  loop: "{{ __pve_storage_recreate | default([]) }}"
+  when: ansible_check_mode
+
+- name: PVE | Remove storages whose fixed parameters changed
+  community.proxmox.proxmox_storage:
+    name: "{{ item }}"
+    state: absent
+  delegate_to: localhost
+  loop: "{{ __pve_storage_recreate | default([]) }}"
+  when: not ansible_check_mode
+
+- name: PVE | Manage storage definitions
+  community.proxmox.proxmox_storage:
+    name: "{{ item.name }}"
+    type: "{{ item.type }}"
+    content: "{{ item.content }}"
+    disable: "{{ item.disable | default(false) }}"
+    state: present
+    update: "{{ item.name in __pve_storage_drift | default([]) }}"
+    dir_options: "{{ item.options if item.type == 'dir' else omit }}"
+    btrfs_options: "{{ item.options if item.type == 'btrfs' else omit }}"
+    zfspool_options: "{{ item.options if item.type == 'zfspool' else omit }}"
+    nfs_options: "{{ item.options if item.type == 'nfs' else omit }}"
+    pbs_options: "{{ item.options if item.type == 'pbs' else omit }}"
+  delegate_to: localhost
+  no_log: "{{ item.type == 'pbs' }}"
+  loop: "{{ pve_storages }}"
+  loop_control:
+    label: "{{ item.name }}"
