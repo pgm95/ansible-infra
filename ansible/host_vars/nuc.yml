@@ -16,17 +16,12 @@ users_list:
     group: pggm95
     gid: 1000
 
-## Unprivileged LXC identity and bind mounts (fileserver-dev)
+## Unprivileged LXC identity
 pve_passthrough_ids:
   - { uid: 1000, gid: 1000 }
-pve_bind_sources:
-  - { path: /mnt/test_mounts/personal, owner: 1000, group: 1000, mode: "0770", create: true }
-  - { path: /mnt/test_mounts/photos, owner: 1000, group: 1000, mode: "0770", create: true }
-  - { path: /mnt/test_mounts/media, owner: 1000, group: 1000, mode: "0770", create: true }
-  - { path: /mnt/test_mounts/apple, owner: 1000, group: 1000, mode: "0770", create: true }
 
-## Storage. local is as the installer creates it on a btrfs root; snippets on
-## local-btrfs carry the guests' cloud-init vendor data.
+## Storage: disable stock local storage. everything goes to local-btrfs.
+## pbs-fileserver is the backup target inside the fileserver-dev VM, reached over the storage bridge.
 pve_storages:
   - name: local
     type: dir
@@ -37,11 +32,21 @@ pve_storages:
     type: btrfs
     content: [iso, vztmpl, backup, images, rootdir, import, snippets]
     options: { path: /var/lib/pve/local-btrfs }
+  - name: pbs-fileserver
+    type: pbs
+    content: [backup]
+    options:
+      server: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
+      datastore: pve
+      username: pve@pbs
+      password: "{{ lookup('env', 'FILESERVER_PBS_PASSWORD') }}"
+      fingerprint: "{{ lookup('env', 'FILESERVER_PBS_FINGERPRINT') }}"
 
-## Notifications. Everything goes to the iCloud SMTP target; the built-in
-## sendmail target is switched off and the built-in matcher re-pointed. The
-## role appends a hash of the password to the target's comment (drift marker).
+## PVE Notifications: Everything goes to the SMTP target
 pve_notification_targets:
+  - name: mail-to-root # built-in
+    type: sendmail
+    enabled: false
   - name: iCloud
     type: smtp
     options:
@@ -52,14 +57,12 @@ pve_notification_targets:
       from-address: "noreply@{{ pve_local_domain }}"
       mailto-user: [pggm95@pve]
       author: "Proxmox VE - {{ inventory_hostname | upper }}"
+      # The role appends a hash of the password to the target's comment (drift marker)
       comment: "Send mail to pggm95@{{ pve_local_domain }}"
     secrets:
       password: "{{ lookup('env', 'SMTP_PASSWORD') }}"
-  - name: mail-to-root
-    type: sendmail
-    enabled: false
 pve_notification_matchers:
-  - name: default-matcher
+  - name: default-matcher # built-in
     options:
       target: [iCloud]
       comment: Route all notifications to iCloud

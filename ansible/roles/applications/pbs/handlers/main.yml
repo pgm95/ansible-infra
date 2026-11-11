@@ -1,0 +1,12 @@
+---
+# PBS role handlers
+
+- name: PBS | Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: PBS | Restart proxmox-backup-proxy
+  ansible.builtin.systemd_service:
+    name: proxmox-backup-proxy
+    state: restarted
+  when: not ansible_check_mode

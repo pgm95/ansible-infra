@@ -217,8 +217,47 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 # zfs_zed_enabled: false             # (boolean) Render zed.rc from zfs_zed_settings and keep ZED running
 # zfs_zed_settings: {}               # (dict) ZED_* settings; anything not listed is ZED's default
 
-## Role: applications/samba
-samba_enabled: false               # (boolean) Enable Samba fileserver
-# samba_existing_user: ""            # (string) Reference to user from users_list (REQUIRED if enabled)
-# samba_password: ""                 # (string) Samba user password (REQUIRED if enabled)
-# smb_conf_file: ""                  # (string) Path to smb.conf source file (REQUIRED if enabled)
+## Role: storage/smartd
+# smartd_enabled: false              # (boolean) SMART monitoring of locally owned disks
+# smartd_devicescan_options: ""      # (string) DEVICESCAN directives (see role defaults)
+# smartd_mail_to: ""                 # (string) Alert recipient; empty keeps alerts in the journal
+# smartd_ata_timeout: 180            # (integer) SCSI command timeout for ATA disks (0 = kernel default)
+
+## Role: storage/nfs
+# nfs_server_enabled: false          # (boolean) NFSv4.2-only server
+# nfs_threads: 16                    # (integer) nfsd threads
+# nfs_listen_address: ""             # (string) Address nfsd binds (empty = all)
+# nfs_cld_storagedir: ""             # (string) nfsdcld database directory (keep it on the pool)
+# nfs_exports: []                    # (list) {path, clients, options, fsid}
+# nfs_export_default_options: []     # (list) Options every export gets first (rw, squash, anonuid: inventory policy)
+# nfs_required_mounts: []            # (list) Mountpoints the server waits for (default: export paths)
+# nfs_mounts: []                     # (list) Client automounts {src, path, options}
+# nfs_mount_default_options: ""      # (string) Options for client mounts without their own
+
+## Role: storage/samba
+samba_enabled: false                 # (boolean) Enable the SMB file server
+# samba_global: {}                   # (dict) [global] options; undeclared settings stay at Samba's defaults
+# samba_share_defaults: {}           # (dict) Options every share gets first (masks, vfs objects)
+# samba_shares: []                   # (list) {name, path, options, recycle, owner, group}
+# samba_required_mounts: []          # (list) Mountpoints smbd waits for
+# samba_users: []                    # (list) {name, password} existing system users
+# samba_local_sid: ""                # (string) Local machine SID (from secrets)
+# samba_mdns_enabled: false          # (boolean) mDNS advertisement via avahi
+# samba_wsdd_enabled: false          # (boolean) Windows discovery via wsdd2
+
+## Role: applications/pbs (Debian guests; brings the Proxmox kernel with ZFS)
+# pbs_enabled: false                 # (boolean) Install and configure Proxmox Backup Server
+# pbs_repo_component: pbs-no-subscription # (string) Proxmox apt component (pbs-no-subscription | pbs-test)
+# pbs_extra_packages: []             # (list) Further packages installed with the server (ZFS tools, a mail client)
+# pbs_packages_hold: false           # (boolean) Apply a dpkg hold to pbs_held_packages
+# pbs_held_packages: []              # (list) Package names or dpkg globs the hold applies to
+# pbs_remove_distribution_kernel: false # (boolean) Drop the Debian kernel once the Proxmox one runs
+# pbs_proxy_cert: ""                 # (string) PEM certificate (from secrets)
+# pbs_proxy_key: ""                  # (string) PEM key (from secrets)
+# pbs_proxy_fingerprint: ""          # (string) Expected SHA-256 fingerprint (asserted)
+# pbs_datastores: []                 # (list) {name, path, comment, gc_schedule, verify_new, prune, verify}
+# pbs_users: []                      # (list) {userid, password, comment} pbs-realm users, kept in sync
+# pbs_acls: []                       # (list) {path, role, auth_id}; added, never removed
+# pbs_notification_targets: []       # (list) {name, type, enabled, options, secrets}; empty leaves the stock targets
+# pbs_notification_matchers: []      # (list) {name, enabled, options}; empty leaves the stock matcher
+# pbs_required_mounts: []            # (list) Mountpoints the daemons wait for (default: datastore paths)

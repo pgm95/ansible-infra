@@ -1,0 +1,21 @@
+---
+# NFS role handlers
+
+- name: NFS | Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# Export table changes apply without a restart; clients keep their mounts.
+- name: NFS | Re-export
+  ansible.builtin.command: exportfs -ra
+  when: not ansible_check_mode
+  changed_when: true
+
+# nfs.conf is read at start; version and transport flags need a restart,
+# which drops client state for the length of the grace period.
+- name: NFS | Restart nfs-server
+  ansible.builtin.systemd_service:
+    name: nfs-server
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode

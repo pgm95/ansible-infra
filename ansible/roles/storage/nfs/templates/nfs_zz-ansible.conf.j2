@@ -1,0 +1,23 @@
+# Managed by Ansible - storage/nfs role
+# Overrides /etc/nfs.conf; later files in nfs.conf.d win.
+
+[nfsd]
+threads={{ nfs_threads }}
+{% if nfs_listen_address | length > 0 %}
+host={{ nfs_listen_address }}
+{% endif %}
+tcp=y
+udp=n
+vers3=n
+vers4=y
+vers4.0=n
+vers4.1=n
+vers4.2=y
+
+[mountd]
+manage-gids=y
+{% if nfs_cld_storagedir | length > 0 %}
+
+[nfsdcld]
+storagedir={{ nfs_cld_storagedir }}
+{% endif %}

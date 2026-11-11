@@ -1,7 +1,14 @@
 ---
 # yaml-language-server: $schema=../schemas/host.schema.json
 
-packages_fullupgrade: true
+# Storage VM: owns the sata pool (JMB585 passed through in prod, a virtual disk on the dev twin)
+# Stateless: everything here plus the secrets rebuilds it; the pool carries the data, the PBS datastore and the NFS client-recovery DB.
+
+packages_fullupgrade: true # the pbs role holds the kernel, ZFS and PBS packages; everything else follows the repositories
+
+system_timezone: America/Chicago # Same zone as the hypervisor
+packages_install_shell: true
+packages_install_network: true
 
 net_dns_configure: true
 net_dns_mode: dhcp
@@ -15,7 +22,236 @@ users_list:
     home: /nonexistent
     create_home: false
 
+## Proxmox Backup Server
+pbs_enabled: true
+pbs_extra_packages: [zfsutils-linux, zfs-zed, bsd-mailx] # ZFS userland (Proxmox kernel only ships the module), the mail command ZED sends with
+pbs_remove_distribution_kernel: true # Boot and keep only the Proxmox kernel; Debian ones and os-prober go
+pbs_packages_hold: true
+pbs_held_packages:
+  - proxmox-default-kernel
+  - "proxmox-kernel-[0-9]*" # the series metapackage and every installed image, whatever the series
+  - zfsutils-linux
+  - zfs-zed
+  - proxmox-backup-server
+  - proxmox-backup-client
+# The proxy certificate is a fixed self-signed one from the secrets so the fingerprint the hypervisor pins survives rebuilds
+pbs_proxy_cert: "{{ lookup('env', 'FILESERVER_PBS_CERT') }}"
+pbs_proxy_key: "{{ lookup('env', 'FILESERVER_PBS_KEY') }}"
+pbs_proxy_fingerprint: "{{ lookup('env', 'FILESERVER_PBS_FINGERPRINT') }}"
+pbs_datastores:
+  - name: pve
+    path: /sata/proxmox/pbs
+    comment: PVE guest backups
+    gc_schedule: "sat 04:00" # weekly, after the nightly job
+    verify_new: true
+    prune: { schedule: "daily", keep_last: 3, keep_weekly: 2 }
+    verify: { schedule: "sun 05:00", outdated_after: 30, ignore_verified: true }
+pbs_users:
+  - userid: pve@pbs
+    password: "{{ lookup('env', 'FILESERVER_PBS_PASSWORD') }}"
+    comment: Proxmox VE backup client
+pbs_acls:
+  - { path: /datastore/pve, role: DatastoreBackup, auth_id: pve@pbs }
+# Notifications. Everything goes to the SMTP target
+pbs_notification_targets:
+  - name: mail-to-root # built-in
+    type: sendmail
+    enabled: false
+  - name: iCloud
+    type: smtp
+    options:
+      server: smtp.mail.me.com
+      port: 587
+      mode: starttls
+      username: "{{ lookup('env', 'SMTP_USERNAME') }}"
+      from-address: "noreply@{{ lookup('env', 'LOCAL_DOMAIN') }}"
+      mailto: ["pggm95@{{ lookup('env', 'LOCAL_DOMAIN') }}"]
+      author: "Proxmox Backup Server - {{ inventory_hostname | upper }}"
+      comment: "Send mail to pggm95@{{ lookup('env', 'LOCAL_DOMAIN') }}"
+    secrets:
+      password: "{{ lookup('env', 'SMTP_PASSWORD') }}"
+# Notify on everything except informational prune messages
+pbs_notification_matchers:
+  - name: default-matcher # built-in
+    options:
+      target: [iCloud]
+      invert-match: true
+      match-field: ["exact:type=prune"]
+      match-severity: [info]
+      comment: Route all notifications to iCloud
+
+## ZFS. The ARC follows the VM size (3/8 of RAM, floor at half of that)
+zfs_hostid: "{{ lookup('env', 'FILESERVER_HOSTID') }}"
+zfs_arc_max_gib: "{{ (ansible_facts['memtotal_mb'] * 3 / 8 / 1024) | round | int }}"
+zfs_arc_min_gib: "{{ (ansible_facts['memtotal_mb'] * 3 / 16 / 1024) | round | int }}"
+zfs_import_pools: [sata]
+zfs_pool_compatibility: { sata: openzfs-2.3 }
+zfs_shares_off: true # Sharing belongs to the nfs and samba roles
+zfs_scrub_pools: [sata] # Monthly scrub on the systemd timer instead of the packaged cron
+zfs_zed_enabled: true
+zfs_zed_settings:
+  ZED_EMAIL_ADDR: root # auto-forwarded to the configured proxmox SMTP target
+  ZED_NOTIFY_INTERVAL_SECS: 3600 # Max one notification per event class per hour
+  ZED_NOTIFY_VERBOSE: 1
+  ZED_NOTIFY_DATA: 1
+  ZED_SCRUB_AFTER_RESILVER: 1
+  ZED_USE_ENCLOSURE_LEDS: 1 # Stock value shipped with packaged zed.rc
+  ZED_SYSLOG_SUBCLASS_EXCLUDE: history_event # Stock value shipped with packaged zed.rc
+zfs_datasets:
+  # Pool root: nothing executable or shared from the data tree by default.
+  # Traversable by everyone (the backup user reaches the PBS datastore through it);
+  # the data datasets below carry their own 0770.
+  - name: sata
+    properties: { compression: lz4, atime: "off", xattr: sa, dnodesize: auto, exec: "off", acltype: "off" }
+    owner: root
+    group: root
+    mode: "0755"
+  # macOS clients: case folding and Unicode normalisation (creation-only), NFSv4 ACLs passed through for vfs_fruit,
+  # executables allowed (app bundles), no access times at all. SMB only, never NFS.
+  - name: sata/apple
+    properties:
+      casesensitivity: insensitive
+      normalization: formD
+      utf8only: "on"
+      acltype: nfsv4
+      aclmode: passthrough
+      aclinherit: passthrough
+      relatime: "off"
+      exec: "on"
+      devices: "off"
+      setuid: "off"
+      snapdir: hidden
+    owner: 1000
+    group: 1000
+    mode: "0770"
+  - name: sata/media
+    properties: { recordsize: 1M, devices: "off", setuid: "off" }
+    owner: 1000
+    group: 1000
+    mode: "0770"
+  - name: sata/personal
+    properties: {}
+    owner: 1000
+    group: 1000
+    mode: "0770"
+  - name: sata/photos
+    properties: { recordsize: 128K, devices: "off", setuid: "off" }
+    owner: 1000
+    group: 1000
+    mode: "0770"
+  # Service state that must outlive the VM.
+  - name: sata/system
+    properties: {}
+  - name: sata/system/nfs # nfsdcld client-recovery database
+    properties: {}
+    owner: root
+    group: root
+    mode: "0700"
+  - name: sata/proxmox
+    properties: {}
+    owner: root
+    group: root
+    mode: "0755"
+  # PBS chunk store: large records, access times for garbage collection, already-compressed data, never cached as data in the ARC.
+  # PBS re-adopts an existing store only when the root is exactly 0755 backup:backup
+  - name: sata/proxmox/pbs
+    properties: { recordsize: 1M, atime: "on", relatime: "on", primarycache: metadata, logbias: throughput, compression: "off" }
+    owner: backup
+    group: backup
+    mode: "0755"
+
+## SMART self-tests for the passed-through disks
+smartd_enabled: true
+
+## NFSv4.2 server reachable from the storage bridge alone
+nfs_server_enabled: true
+nfs_listen_address: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
+nfs_cld_storagedir: /sata/system/nfs
+# Every client is squashed to the data owner (same uid Samba serves as): files born over either protocol look the same on the pool.
+nfs_export_default_options: [rw, sync, no_subtree_check, all_squash, anonuid=1000, anongid=1000]
+nfs_exports:
+  - { path: /sata/media, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1001 }
+  - { path: /sata/photos, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1002 }
+  - { path: /sata/personal, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1003 }
+
+## Samba on lab VLAN only
 samba_enabled: true
-samba_existing_user: pggm95
-samba_password: "{{ lookup('env', 'UNIVERSAL_PASS') }}"
-smb_conf_file: "../files/smb-{{ lookup('env', 'MISE_ENV') }}.conf"
+samba_mdns_enabled: true # Avahi
+samba_wsdd_enabled: true # WS-Discovery for Windows
+samba_local_sid: "{{ lookup('env', 'FILESERVER_SAMBA_SID') }}"
+samba_users:
+  - name: pggm95
+    password: "{{ lookup('env', 'UNIVERSAL_PASS') }}"
+samba_global:
+  workgroup: MALASH
+  server string: "%h"
+  interfaces: lo 10.40.40.0/24
+  bind interfaces only: "yes"
+  mdns name: mdns
+  server min protocol: SMB3
+  server smb encrypt: desired
+  log file: /var/log/samba/log.%m
+  max log size: "1000"
+  logging: syslog@1
+  panic action: /usr/share/samba/panic-action %d
+  printcap name: /dev/null
+  load printers: "no"
+  disable spoolss: "yes"
+  fruit:aapl: "yes"
+  fruit:nfs_aces: "no"
+  fruit:copyfile: "yes"
+  fruit:model: MacSamba
+# Every share: writable for the authenticated user, group-writable files
+samba_share_defaults:
+  browseable: "yes"
+  read only: "no"
+  guest ok: "no"
+  create mask: "0664"
+  directory mask: "0775"
+  vfs objects: catia fruit streams_xattr
+  # vfs_fruit stack so macOS metadata lands in xattrs instead of ._ files.
+  fruit:zero_file_id: "no"
+  fruit:encoding: native
+  fruit:metadata: stream
+  fruit:wipe_intentionally_left_blank_rfork: "yes"
+  fruit:delete_empty_adfiles: "yes"
+samba_required_mounts: [/sata/media, /sata/photos, /sata/personal, /sata/apple]
+samba_shares:
+  - name: Media
+    path: /sata/media
+  - name: Photos
+    path: /sata/photos
+    recycle: true
+  - name: Personal
+    path: /sata/personal
+    recycle: true
+  - name: iMazing
+    path: /sata/apple/ios
+    owner: 1000
+    group: 1000
+    # Modes come from the parent directory, so the share masks are dropped
+    # (null removes a key inherited from samba_share_defaults).
+    options:
+      inherit permissions: "yes"
+      create mask: null
+      directory mask: null
+  # The sparsebundle is left exactly as macOS writes it:
+  # no masks and none of the AppleDouble clean-up the other shares get.
+  - name: Time Machine
+    path: /sata/apple/macos
+    owner: 1000
+    group: 1000
+    options:
+      inherit permissions: "yes"
+      create mask: null
+      directory mask: null
+      fruit:delete_empty_adfiles: null
+      fruit:wipe_intentionally_left_blank_rfork: null
+      fruit:time machine: "yes"
+      fruit:time machine max size: 500G
+
+## Firewall
+firewall_enabled: true
+firewall_trusted_interfaces: [eth1] # Storage bridge is trusted wholesale
+firewall_allow_tcp: [22, 445, 8007] # ssh, smb, pbs-ui
+firewall_allow_udp: [5353, 3702] # mdns (avahi), WS-Discovery (wsdd2)

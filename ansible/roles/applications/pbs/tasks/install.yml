@@ -1,0 +1,220 @@
+---
+# ============================================================================
+# PBS Role - Installation
+# ============================================================================
+# The official Debian install, in the order the PVE-on-Debian guide uses for
+# the kernel: repository, packages, reboot into the Proxmox kernel, then drop
+# the distribution kernel. Idempotent on the running kernel.
+
+- name: PBS | Validate the platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Debian'
+      - ansible_facts['distribution_release'] in pbs_supported_releases
+      - pbs_repo_component in ['pbs-no-subscription', 'pbs-test']
+    fail_msg: >-
+      This role installs Proxmox Backup Server on Debian
+      {{ pbs_supported_releases | join(', ') }} from the pbs-no-subscription or
+      pbs-test component (got: {{ ansible_facts['distribution'] }}
+      {{ ansible_facts['distribution_release'] }}, component
+      {{ pbs_repo_component }}). The enterprise repository needs a subscription
+      key this role does not manage.
+    success_msg: "Validated: Debian {{ ansible_facts['distribution_release'] }}, {{ pbs_repo_component }}"
+    quiet: true
+  tags: [pbs_install]
+
+- name: PBS | Read pve-manager package state
+  ansible.builtin.command:
+    cmd: dpkg-query -W -f=${Status} pve-manager
+  register: __pbs_pve_manager
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [pbs_install]
+
+- name: PBS | Refuse to run on a hypervisor
+  ansible.builtin.assert:
+    that: __pbs_pve_manager.stdout != 'install ok installed'
+    fail_msg: >-
+      pve-manager is installed on {{ inventory_hostname }}; this role installs
+      a kernel and a backup server, which belongs in a guest, not on the
+      hypervisor.
+    success_msg: "Validated: not a PVE host"
+    quiet: true
+  tags: [pbs_install]
+
+# Only while the file is absent (force: false): once installed, the keyring
+# package owns and updates it.
+- name: PBS | Fetch the Proxmox archive keyring
+  ansible.builtin.get_url:
+    url: "{{ pbs_keyring_url }}"
+    dest: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  tags: [pbs_install]
+
+- name: PBS | Add the Proxmox Backup Server repository
+  ansible.builtin.deb822_repository:
+    name: pbs
+    types: [deb]
+    uris: http://download.proxmox.com/debian/pbs
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: ["{{ pbs_repo_component }}"]
+    signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    state: present
+  register: __pbs_repo
+  tags: [pbs_install]
+
+# The server package ships the enterprise repository enabled, after which
+# every apt update fails with 401. Writing the same file disabled first keeps
+# the package from creating it and keeps it from reappearing on upgrades.
+- name: PBS | Keep the enterprise repository disabled
+  ansible.builtin.deb822_repository:
+    name: pbs-enterprise
+    types: [deb]
+    uris: https://enterprise.proxmox.com/debian/pbs
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: [pbs-enterprise]
+    signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    enabled: false
+    state: present
+  tags: [pbs_install]
+
+# The server depends on an MTA. Local delivery only: nothing here relays.
+- name: PBS | Preseed postfix for local delivery
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.question }}"
+    vtype: "{{ item.vtype }}"
+    value: "{{ item.value }}"
+  loop:
+    - { question: postfix/main_mailer_type, vtype: select, value: Local only }
+    - { question: postfix/mailname, vtype: string, value: "{{ ansible_facts['fqdn'] }}" }
+  loop_control:
+    label: "{{ item.question }}"
+  tags: [pbs_install]
+
+- name: PBS | Install Proxmox Backup Server and the Proxmox kernel
+  ansible.builtin.apt:
+    name: "{{ pbs_packages + pbs_extra_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+  register: __pbs_packages
+  when: not ansible_check_mode or not __pbs_repo is changed
+  tags: [pbs_install]
+
+- name: PBS | Report the pending kernel switch (check mode)
+  ansible.builtin.debug:
+    msg: "WARNING: {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }}; the Proxmox kernel would be installed and booted"
+  when:
+    - ansible_check_mode
+    - "'-pve' not in ansible_facts['kernel']"
+  tags: [pbs_install]
+
+# Only right after this run installed the kernel. A host that is merely up on
+# another kernel (a rescue boot, a changed GRUB default) is not rebooted behind
+# the operator's back; the assertion below stops the play instead.
+- name: PBS | Reboot into the Proxmox kernel
+  ansible.builtin.reboot:
+    msg: "Rebooting into the Proxmox kernel"
+    reboot_timeout: "{{ pbs_reboot_timeout }}"
+    post_reboot_delay: 10
+  when:
+    - not ansible_check_mode
+    - "'-pve' not in ansible_facts['kernel']"
+    - __pbs_packages is changed
+  tags: [pbs_install]
+
+- name: PBS | Refresh facts after the reboot
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", "kernel", "distribution"]
+  when: not ansible_check_mode
+  tags: [pbs_install]
+
+- name: PBS | Assert the Proxmox kernel is running
+  ansible.builtin.assert:
+    that: "'-pve' in ansible_facts['kernel']"
+    fail_msg: >-
+      {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }}, not a Proxmox
+      kernel{{ ' even after the reboot' if __pbs_packages is changed else
+      ', and this run installed nothing, so it did not reboot the host' }}.
+      Check the GRUB default entry (grub.cfg lists the Proxmox kernel first by
+      version), reboot into it deliberately and run again.
+    success_msg: "Running {{ ansible_facts['kernel'] }}"
+    quiet: true
+  when: not ansible_check_mode
+  tags: [pbs_install]
+
+# Only once the Proxmox kernel runs: removing the running kernel would leave
+# a host that cannot reboot. os-prober goes with it (grub would probe every
+# attached disk, pool members included).
+- name: PBS | Remove the distribution kernel metapackages and os-prober
+  ansible.builtin.apt:
+    name:
+      - linux-image-cloud-amd64
+      - linux-image-amd64
+      - os-prober
+    state: absent
+    purge: true
+    autoremove: true
+  when:
+    - pbs_remove_distribution_kernel
+    - "'-pve' in ansible_facts['kernel']"
+  tags: [pbs_install]
+
+- name: PBS | Find leftover Debian kernels
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-*' 2>/dev/null | awk '$2 == "install" && $1 !~ /-pve/ {print $1}'
+    executable: /bin/bash
+  register: __pbs_debian_kernels
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - pbs_remove_distribution_kernel
+    - "'-pve' in ansible_facts['kernel']"
+  tags: [pbs_install]
+
+- name: PBS | Remove leftover Debian kernels
+  ansible.builtin.apt:
+    name: "{{ __pbs_debian_kernels.stdout_lines }}"
+    state: absent
+    purge: true
+    autoremove: true
+  when:
+    - pbs_remove_distribution_kernel
+    - "'-pve' in ansible_facts['kernel']"
+    - __pbs_debian_kernels.stdout_lines | default([]) | length > 0
+  tags: [pbs_install]
+
+# argv, not cmd: a quoted "\n" in cmd reaches dpkg-query as two characters and
+# every name lands on one line, which no package ever matched. dpkg-query
+# expands glob patterns itself, so an entry such as proxmox-kernel-[0-9]*
+# follows the kernel series without naming it. A pattern also matches names
+# dpkg only knows about (removed, or virtual), which cannot carry a hold, so
+# the status travels with each name and only installed ones are kept.
+- name: PBS | Resolve the held packages
+  ansible.builtin.command:
+    argv: "{{ ['dpkg-query', '-W', '-f', '${db:Status-Status} ${Package}\n'] + pbs_held_packages }}"
+  register: __pbs_held_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: pbs_held_packages | length > 0
+  tags: [pbs_install]
+
+# Symmetric like the docker role: true holds, false releases. Under --check on
+# a fresh host nothing is installed yet, so only present packages are touched.
+- name: PBS | Set package hold state
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: "{{ pbs_packages_hold | ternary('hold', 'install') }}"
+  loop: >-
+    {{ __pbs_held_installed.stdout_lines | default([]) | select('match', '^installed ')
+       | map('regex_replace', '^installed ', '') | unique | list }}
+  tags: [pbs_install]

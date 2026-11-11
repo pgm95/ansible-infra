@@ -1,0 +1,28 @@
+---
+# Run: ansible-doc -t role roles/storage/smartd
+
+argument_specs:
+  main:
+    short_description: SMART monitoring for locally owned disks
+    description:
+      - Installs smartmontools, writes a DEVICESCAN smartd.conf, allows the
+        daemon inside a VM (the Proxmox package ships ConditionVirtualization=no),
+        raises the command timeout of ATA disks, and runs the daemon only when a
+        SMART-capable disk exists
+
+    options:
+      smartd_enabled:
+        description: Manage smartmontools on this host
+        type: bool
+        default: false
+      smartd_devicescan_options:
+        description: Directives appended to DEVICESCAN
+        type: str
+      smartd_mail_to:
+        description: Alert recipient; empty keeps alerts in the journal
+        type: str
+        default: ""
+      smartd_ata_timeout:
+        description: SCSI command timeout for ATA disks in seconds, 0 to leave the default
+        type: int
+        default: 180

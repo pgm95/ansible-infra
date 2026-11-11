@@ -13,7 +13,7 @@ Configures ZFS on linux hosts that already have it installed.
 
 ## Consumer gating
 
-Native ZFS mounts have no systemd mount units, so `RequiresMountsFor` cannot bind to them. Roles that serve a dataset (nfs, samba, pbs) write a drop-in with `After=zfs-mount.service zfs.target` and `ConditionPathIsMountPoint=` per served path: the service stays stopped, not failed, when the pool is absent.
+Native ZFS mounts have no systemd mount units, so `RequiresMountsFor` cannot bind to them. Roles that serve a dataset (nfs, samba, pbs) write a drop-in with `After=zfs-mount.service zfs.target` and `ConditionPathIsMountPoint=` per served path: the service stays stopped, not failed, when the pool is absent. Samba orders after `zfs-mount.service` only: the packaged `zfs-share.service` sits between `smbd` and `zfs.target`, so naming the target there would close an ordering cycle.
 
 ## Tags
 

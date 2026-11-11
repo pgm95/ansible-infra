@@ -77,7 +77,7 @@
       tags: [docker]
       when:
         - docker_enabled
-    - role: applications/samba
+    - role: storage/samba
       tags: [samba]
       when:
         - samba_enabled

@@ -1,0 +1,87 @@
+---
+# ============================================================================
+# NFS Role - Argument Specifications
+# ============================================================================
+# Run: ansible-doc -t role roles/storage/nfs
+
+argument_specs:
+  main:
+    short_description: NFSv4.2-only server and client mounts
+    description:
+      - "Server: nfs-kernel-server bound to one address, versions 3/4.0/4.1
+        and UDP disabled, rpcbind and statd masked, mountd without listeners,
+        exports rendered from declared data with pinned fsids, services gated
+        on their datasets being mounted"
+      - "Client: fstab automounts with hard, nconnect and nofail, started now"
+
+    options:
+      nfs_server_enabled:
+        description: Run the server
+        type: bool
+        default: false
+      nfs_threads:
+        description: nfsd thread count
+        type: int
+        default: 16
+      nfs_listen_address:
+        description: Address nfsd listens on; empty means every address
+        type: str
+        default: ""
+      nfs_cld_storagedir:
+        description: nfsdcld database directory, ideally on the data pool
+        type: str
+        default: ""
+      nfs_exports:
+        description: Exports rendered to /etc/exports
+        type: list
+        elements: dict
+        default: []
+        options:
+          path:
+            description: Exported directory (a dataset mountpoint)
+            type: str
+            required: true
+          clients:
+            description: Client addresses or CIDRs allowed to mount
+            type: list
+            elements: str
+            required: true
+          options:
+            description: Options appended to nfs_export_default_options
+            type: list
+            elements: str
+            default: []
+          fsid:
+            description: Stable filesystem id (UUID); keeps NFSv4 handles valid across rebuilds
+            type: str
+            required: true
+      nfs_export_default_options:
+        description: Options every export gets first; empty leaves the exportfs defaults (ro, sync, root_squash)
+        type: list
+        elements: str
+        default: []
+      nfs_required_mounts:
+        description: Mountpoints the server units are gated on; defaults to the export paths
+        type: list
+        elements: str
+        default: []
+      nfs_mounts:
+        description: Client automounts
+        type: list
+        elements: dict
+        default: []
+        options:
+          src:
+            description: server:/export
+            type: str
+            required: true
+          path:
+            description: Local mountpoint
+            type: str
+            required: true
+          options:
+            description: Mount options; replaces nfs_mount_default_options when set
+            type: str
+      nfs_mount_default_options:
+        description: Mount options for every client mount without its own
+        type: str

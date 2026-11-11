@@ -1250,7 +1250,7 @@
     },
     "samba_enabled": {
       "type": "boolean",
-      "description": "Install and configure Samba"
+      "description": "Install and configure the SMB server"
     },
     "zfs_hostid": {
       "type": "string",
@@ -1365,24 +1365,541 @@
       },
       "description": "ZED_* settings making up zed.rc"
     },
+    "smartd_enabled": {
+      "type": "boolean",
+      "description": "SMART monitoring of locally owned disks"
+    },
+    "smartd_devicescan_options": {
+      "type": "string",
+      "description": "DEVICESCAN directives"
+    },
+    "smartd_mail_to": {
+      "type": "string",
+      "description": "smartd alert recipient (empty = journal only)"
+    },
+    "smartd_ata_timeout": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "SCSI command timeout for ATA disks in seconds (0 = default)"
+    },
+    "nfs_server_enabled": {
+      "type": "boolean",
+      "description": "Run the NFSv4.2-only server"
+    },
+    "nfs_threads": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "nfsd threads"
+    },
+    "nfs_listen_address": {
+      "type": "string",
+      "description": "Address nfsd binds"
+    },
+    "nfs_cld_storagedir": {
+      "type": "string",
+      "description": "nfsdcld client-recovery database directory"
+    },
+    "nfs_exports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "clients",
+          "fsid"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fsid": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "NFS exports with pinned fsids"
+    },
+    "nfs_export_default_options": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Options every export gets first"
+    },
+    "nfs_required_mounts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^/"
+      },
+      "description": "Mountpoints the server waits for"
+    },
+    "nfs_mounts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "src",
+          "path"
+        ],
+        "properties": {
+          "src": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "options": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Client automounts"
+    },
+    "nfs_mount_default_options": {
+      "type": "string",
+      "description": "Options for client mounts without their own"
+    },
+    "samba_global": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "null"
+        ]
+      },
+      "description": "[global] options; server role, disable netbios and smb ports are fixed by the role"
+    },
+    "samba_shares": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "recycle": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "group": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Share definitions"
+    },
+    "samba_share_defaults": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "null"
+        ]
+      },
+      "description": "Options every share gets first"
+    },
+    "samba_recycle_options": {
+      "type": "object",
+      "description": "Options added to shares with recycle true"
+    },
+    "samba_required_mounts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^/"
+      },
+      "description": "Mountpoints smbd waits for"
+    },
+    "samba_users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Existing system users given a Samba password"
+    },
+    "samba_local_sid": {
+      "type": "string",
+      "description": "Local machine SID"
+    },
+    "samba_mdns_enabled": {
+      "type": "boolean",
+      "description": "mDNS advertisement via avahi"
+    },
+    "samba_wsdd_enabled": {
+      "type": "boolean",
+      "description": "Windows discovery via wsdd"
+    },
     "samba_services": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Samba services to manage"
+      "description": "Services kept running"
     },
-    "samba_existing_user": {
-      "type": "string",
-      "description": "Existing system user for Samba"
+    "pbs_enabled": {
+      "type": "boolean",
+      "description": "Install and configure Proxmox Backup Server"
     },
-    "samba_password": {
-      "type": "string",
-      "description": "Samba user password"
+    "pbs_supported_releases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Debian releases the role installs on"
     },
-    "smb_conf_file": {
+    "pbs_repo_component": {
       "type": "string",
-      "description": "Path to smb.conf source file"
+      "enum": [
+        "pbs-no-subscription",
+        "pbs-test"
+      ],
+      "description": "Proxmox apt component"
+    },
+    "pbs_keyring_url": {
+      "type": "string",
+      "description": "Archive keyring URL"
+    },
+    "pbs_packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Packages installed from the Proxmox repository"
+    },
+    "pbs_extra_packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Further packages installed with the server"
+    },
+    "pbs_packages_hold": {
+      "type": "boolean",
+      "description": "Hold kernel, ZFS and PBS packages"
+    },
+    "pbs_held_packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Package names or dpkg glob patterns held when pbs_packages_hold is true"
+    },
+    "pbs_remove_distribution_kernel": {
+      "type": "boolean",
+      "description": "Remove the Debian kernel once the Proxmox kernel runs"
+    },
+    "pbs_reboot_timeout": {
+      "type": "integer",
+      "minimum": 60,
+      "description": "Seconds to wait after the kernel reboot"
+    },
+    "pbs_proxy_cert": {
+      "type": "string",
+      "description": "PEM certificate for the API proxy"
+    },
+    "pbs_proxy_key": {
+      "type": "string",
+      "description": "PEM key for the API proxy"
+    },
+    "pbs_proxy_fingerprint": {
+      "type": "string",
+      "description": "Expected SHA-256 fingerprint"
+    },
+    "pbs_datastores": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "gc_schedule": {
+            "type": "string"
+          },
+          "verify_new": {
+            "type": "boolean"
+          },
+          "prune": {
+            "type": "object",
+            "required": [
+              "schedule"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "schedule": {
+                "type": "string"
+              },
+              "keep_last": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "keep_hourly": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "keep_daily": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "keep_weekly": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "keep_monthly": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "keep_yearly": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "verify": {
+            "type": "object",
+            "required": [
+              "schedule"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "schedule": {
+                "type": "string"
+              },
+              "outdated_after": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ignore_verified": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Datastores"
+    },
+    "pbs_datastore_owner": {
+      "type": "string",
+      "description": "System user PBS runs as"
+    },
+    "pbs_users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "userid",
+          "password"
+        ],
+        "properties": {
+          "userid": {
+            "type": "string",
+            "pattern": "@pbs$"
+          },
+          "password": {
+            "type": "string"
+          },
+          "comment": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "pbs-realm users"
+    },
+    "pbs_acls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "role",
+          "auth_id"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "role": {
+            "type": "string"
+          },
+          "auth_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "ACL entries"
+    },
+    "pbs_notification_targets": {
+      "type": "array",
+      "description": "Notification targets kept in their declared state",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "sendmail",
+              "smtp",
+              "gotify",
+              "webhook"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "boolean",
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "pbs_notification_matchers": {
+      "type": "array",
+      "description": "Notification matchers kept in their declared state",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "boolean",
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "pbs_required_mounts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^/"
+      },
+      "description": "Mountpoints the daemons wait for"
     }
   },
   "allOf": [
@@ -1465,9 +1982,24 @@
       },
       "then": {
         "required": [
-          "samba_existing_user",
-          "samba_password",
-          "smb_conf_file"
+          "samba_shares"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "nfs_server_enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "nfs_server_enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "nfs_exports"
         ]
       }
     }

@@ -1,0 +1,95 @@
+---
+# ============================================================================
+# Samba Role - Argument Specifications
+# ============================================================================
+# Run: ansible-doc -t role roles/storage/samba
+
+argument_specs:
+  main:
+    short_description: Standalone SMB file server with declared shares
+    description:
+      - Installs Samba, and optionally avahi (mDNS) and wsdd2 (WS-Discovery) for discovery
+      - Renders smb.conf from declared global options and shares (optional recycle bin); undeclared settings stay at Samba's defaults
+      - Applies the local SID and the Samba user passwords from declared values
+      - Gates smbd on its datasets being mounted; validates with testparm
+
+    options:
+      samba_enabled:
+        description: Install and configure Samba
+        type: bool
+        default: false
+      samba_global:
+        description: "[global] options; server role, disable netbios and smb ports are fixed by the role"
+        type: dict
+        default: {}
+      samba_shares:
+        description: Share definitions
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Share name
+            type: str
+            required: true
+          path:
+            description: Exported directory
+            type: str
+            required: true
+          options:
+            description: Share options merged over samba_share_defaults
+            type: dict
+            default: {}
+          recycle:
+            description: Add the vfs_recycle module and samba_recycle_options
+            type: bool
+            default: false
+          owner:
+            description: Ensure the path exists owned by this user (mode untouched)
+            type: raw
+          group:
+            description: Group for the ensured path
+            type: raw
+      samba_share_defaults:
+        description: Options every share gets first
+        type: dict
+        default: {}
+      samba_recycle_options:
+        description: Options added to shares with recycle true
+        type: dict
+      samba_required_mounts:
+        description: Mountpoints smbd is gated on
+        type: list
+        elements: str
+        default: []
+      samba_users:
+        description: Existing system users given a Samba password
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: System user name
+            type: str
+            required: true
+          password:
+            description: Samba password
+            type: str
+            required: true
+            no_log: true
+      samba_local_sid:
+        description: Local machine SID; empty keeps the generated one
+        type: str
+        default: ""
+      samba_mdns_enabled:
+        description: Run avahi so the server is advertised over mDNS
+        type: bool
+        default: false
+      samba_wsdd_enabled:
+        description: Run wsdd2 for Windows discovery
+        type: bool
+        default: false
+      samba_services:
+        description: Services kept enabled and running
+        type: list
+        elements: str

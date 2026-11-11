@@ -1,0 +1,20 @@
+---
+# Samba role handlers
+
+- name: Samba | Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# Share and global changes apply on a reload without dropping sessions.
+- name: Samba | Reload smbd
+  ansible.builtin.systemd_service:
+    name: smbd
+    state: reloaded
+  when: _samba_units_present | default(true) | bool
+
+# Identity changes (SID) need a restart.
+- name: Samba | Restart smbd
+  ansible.builtin.systemd_service:
+    name: smbd
+    state: restarted
+  when: _samba_units_present | default(true) | bool

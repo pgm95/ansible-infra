@@ -14,6 +14,19 @@
     - name: Gather facts after environment filter
       ansible.builtin.setup:
       tags: [always]
+    # Mirror of the vm.yml guard: a name that resolves to a VM must not get the
+    # container provisioning.
+    - name: Refuse to provision a host that is not an LXC container
+      ansible.builtin.assert:
+        that: ansible_facts['virtualization_type'] == 'lxc'
+        fail_msg: >-
+          {{ inventory_hostname }} is a {{ ansible_facts['virtualization_type'] }}
+          {{ ansible_facts['virtualization_role'] }}, not an LXC container. The
+          name resolves to something this play must not touch; fix the inventory
+          or DNS first.
+        success_msg: "LXC container"
+        quiet: true
+      tags: [always]
 
   roles:
     - role: common/users
@@ -38,7 +51,7 @@
       tags: [docker]
       when:
         - docker_enabled
-    - role: applications/samba
+    - role: storage/samba
       tags: [samba]
       when:
         - samba_enabled

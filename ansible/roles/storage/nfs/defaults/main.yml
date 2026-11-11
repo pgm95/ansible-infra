@@ -1,0 +1,41 @@
+---
+# ============================================================================
+# NFS Role - User-Configurable Variables
+# ============================================================================
+# Variable naming convention:
+#   __var      = Internal (computed/consumed within single task file)
+#   _var       = Interface (passed between tasks/templates/handlers)
+#   role_var   = Role output (computed, used across task files)
+#
+# Purpose: an NFSv4.2-only server for Linux consumers on a private storage
+# network, and the matching client mounts. The server speaks TCP on 2049 and
+# nothing else: v3, UDP, rpcbind and statd are off. Exports are declared
+# data rendered to /etc/exports; ZFS sharenfs is never used (the zfs role
+# forces it off) so there is exactly one writer of the export table.
+#
+# Server services are gated on their datasets being mounted
+# (ConditionPathIsMountPoint), so a failed pool import leaves nfsd stopped
+# instead of exporting an empty directory.
+
+# ============================================================================
+# Server
+# ============================================================================
+
+nfs_server_enabled: false # (boolean) Run nfs-kernel-server with the exports below
+nfs_threads: 16 # (integer) nfsd threads; watch /proc/fs/nfsd/pool_stats sockets-enqueued before raising
+nfs_listen_address: "" # (string) Address nfsd binds ([nfsd] host); empty binds everywhere
+nfs_cld_storagedir: "" # (string) nfsdcld client-recovery database directory; keep it on the pool so
+                       #   a rebuilt server honours the grace period instead of dropping client locks
+nfs_exports: [] # (list) {path, clients, options, fsid}. clients are addresses or CIDRs; fsid a UUID
+# Empty by default: an export then gets exactly what exportfs gives it (ro,
+# sync, root_squash) plus the pinned fsid. Access mode and identity mapping
+# (rw, all_squash, anonuid) are site policy and belong in the inventory.
+nfs_export_default_options: [] # (list) Options every export gets before its own
+nfs_required_mounts: [] # (list) Mountpoints nfs-server waits for; defaults to the export paths
+
+# ============================================================================
+# Client
+# ============================================================================
+
+nfs_mounts: [] # (list) {src, path, options}. Host-level automounts, bind the paths into containers
+nfs_mount_default_options: nfsvers=4.2,hard,timeo=600,retrans=2,nconnect=4,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=30s # (string)

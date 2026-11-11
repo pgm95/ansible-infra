@@ -18,7 +18,8 @@ locals {
         dedicated = 2048
         swap      = 2048
       }
-      start_on_boot     = true
+      started           = false
+      start_on_boot     = false
       startup_order     = 5
       disk_datastore_id = "zfs-lxc"
       idmap_uid         = 1000
@@ -42,90 +43,7 @@ locals {
       devices = [
         { path = "/dev/net/tun" },
       ]
-      bind_mounts = [
-        { volume = "/sata/media", path = "/mnt/media" },
-      ]
-    }
-
-    fileserver = {
-      env_scope   = "prod"
-      vm_id       = 101
-      description = ""
-      tags        = ["terraform"]
-      os_version  = "debian-13"
-      cores       = 1
-      memory = {
-        dedicated = 2048
-        swap      = 4096
-      }
-      start_on_boot     = true
-      startup_order     = 1
-      disk_datastore_id = "zfs-lxc"
-      idmap_uid         = 1000
-      idmap_gid         = 1000
-      password          = var.universal_pass
-      disks = [
-        { size = 16 },
-      ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        address     = "dhcp"
-        mac_address = "BC:24:11:AB:27:65"
-      }
-      features = {
-        fuse    = true
-        nesting = true
-        keyctl  = true
-      }
-      devices = []
-      bind_mounts = [
-        { volume = "/sata/apple", path = "/mnt/apple" },
-        { volume = "/sata/media", path = "/mnt/media" },
-        { volume = "/sata/photos", path = "/mnt/photos" },
-        { volume = "/sata/personal", path = "/mnt/personal" },
-      ]
-    }
-
-    fileserver-dev = {
-      env_scope   = "dev"
-      vm_id       = 201
-      description = "Samba LXC test"
-      tags        = ["terraform"]
-      os_version  = "debian-13"
-      cores       = 2
-      memory = {
-        dedicated = 2048
-        swap      = 0
-      }
-      start_on_boot     = true
-      startup_order     = 1
-      disk_datastore_id = "local-btrfs"
-      idmap_uid         = 1000
-      idmap_gid         = 1000
-      password          = var.universal_pass
-      disks = [
-        { size = 8 },
-        { size = 4, mp = "/data", backup = true, floating = true, slot = 0 },
-      ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        address     = "dhcp"
-        mac_address = "BC:24:11:59:A4:74"
-      }
-      features = {
-        fuse    = true
-        nesting = true
-        keyctl  = true
-      }
-      devices = []
-      bind_mounts = [
-        { volume = "/mnt/test_mounts/personal", path = "/mnt/personal" },
-        { volume = "/mnt/test_mounts/photos", path = "/mnt/photos" },
-        { volume = "/mnt/test_mounts/media", path = "/mnt/media" },
-        { volume = "/mnt/test_mounts/apple", path = "/mnt/apple" },
-      ]
+      bind_mounts = []
     }
 
   }
@@ -135,6 +53,87 @@ locals {
   # ---------------------------------------------------------------------------
 
   vm_definitions = {
+
+    # Storage VM: owns the sata pool through the passed-through JMB585 (prod).
+    # net0 serves SMB on the lab VLAN, net1 carries NFS and PBS over the
+    # port-less storage bridge. hostid is pinned so a rebuilt VM imports the
+    # pool without -f; the value is per environment (mise profile).
+    fileserver = {
+      env_scope   = "prod"
+      vm_id       = 110
+      description = "Storage: ZFS, Samba, NFS, PBS"
+      tags        = ["terraform", "storage"]
+      os          = "debian-13"
+      cores       = 6
+      memory = {
+        dedicated = 16384
+        floating  = 0 # VFIO pins guest memory; ballooning is meaningless
+      }
+      on_boot           = true
+      startup_order     = 1
+      startup_up_delay  = 60
+      machine           = "q35"
+      bios              = "seabios"
+      scsi_hardware     = "virtio-scsi-single"
+      disk_datastore_id = "zfs-vm"
+      hostid            = var.fileserver_hostid
+      disks = [
+        { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, backup = false },
+      ]
+      hostpci = [
+        { mapping = "SATA", pcie = true, rombar = false },
+      ]
+      network_devices = [
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:AB:27:65", address = "dhcp" },
+        { bridge = "vmbr1", mac_address = "BC:24:11:17:17:64", address = var.storage_addr_fileserver, mtu = 9000, queues = 4 },
+      ]
+      cloudinit = {
+        username     = "root"
+        password     = var.universal_pass
+        datastore_id = "zfs-vm"
+      }
+      vendor_data_enabled = true
+      vendor_datastore_id = "local"
+    }
+
+    # Dev twin of fileserver: same shape without the controller. The second
+    # disk is a floating raw volume (no mp, so the vendor data leaves it
+    # alone) that carries a pool named sata, created once by hand.
+    fileserver-dev = {
+      env_scope   = "dev"
+      vm_id       = 200
+      description = "Storage: ZFS, Samba, NFS, PBS (dev twin)"
+      tags        = ["terraform", "storage"]
+      os          = "debian-13"
+      cores       = 4
+      memory = {
+        dedicated = 8192
+        floating  = 0
+      }
+      on_boot           = true
+      startup_order     = 1
+      startup_up_delay  = 60
+      machine           = "q35"
+      bios              = "seabios"
+      scsi_hardware     = "virtio-scsi-single"
+      disk_datastore_id = "local-btrfs"
+      hostid            = var.fileserver_hostid
+      disks = [
+        { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, backup = false },
+        { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, backup = false, floating = true, slot = 1 },
+      ]
+      network_devices = [
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:59:A4:74", address = "dhcp" },
+        { bridge = "vmbr1", mac_address = "BC:24:11:17:17:C8", address = var.storage_addr_fileserver, mtu = 9000, queues = 4 },
+      ]
+      cloudinit = {
+        username     = "root"
+        password     = var.universal_pass
+        datastore_id = "local-btrfs"
+      }
+      vendor_data_enabled = true
+      vendor_datastore_id = "local-btrfs"
+    }
 
     swarm-vm = {
       env_scope   = "prod"
@@ -157,57 +156,16 @@ locals {
         { size = 16, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
         { size = 128, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 0 },
       ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        model       = "virtio"
-        mac_address = "BC:24:11:06:72:8C"
-      }
+      network_devices = [
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:06:72:8C", address = "dhcp" },
+      ]
       cloudinit = {
         username     = "root"
         password     = var.universal_pass
-        address      = "dhcp"
         datastore_id = "zfs-vm"
       }
       vendor_data_enabled = true
-      vendor_datastore_id = "zfs-cold"
-    }
-
-    swarm-vm-dev = {
-      env_scope   = "dev"
-      vm_id       = 202
-      description = "Test Swarm VM"
-      tags        = ["terraform", "swarm"]
-      os          = "debian-13"
-      cores       = 4
-      memory = {
-        dedicated = 8192
-        floating  = 4096
-      }
-      on_boot           = true
-      startup_order     = 22
-      machine           = "q35"
-      bios              = "seabios"
-      scsi_hardware     = "virtio-scsi-single"
-      disk_datastore_id = "local-btrfs"
-      disks = [
-        { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
-        { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 0 },
-      ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        model       = "virtio"
-        mac_address = "BC:24:11:0F:1B:77"
-      }
-      cloudinit = {
-        username     = "root"
-        password     = var.universal_pass
-        address      = "dhcp"
-        datastore_id = "local-btrfs"
-      }
-      vendor_data_enabled = true
-      vendor_datastore_id = "local-btrfs"
+      vendor_datastore_id = "local"
     }
 
     swarm-gpu = {
@@ -238,57 +196,16 @@ locals {
       hostpci = [
         { mapping = "B50", pcie = true },
       ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        model       = "virtio"
-        mac_address = "BC:24:11:9B:BE:DC"
-      }
+      network_devices = [
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:9B:BE:DC", address = "dhcp" },
+      ]
       cloudinit = {
         username     = "root"
         password     = var.universal_pass
-        address      = "dhcp"
         datastore_id = "zfs-vm"
       }
       vendor_data_enabled = true
-      vendor_datastore_id = "zfs-cold"
-    }
-
-    swarm-gpu-dev = {
-      env_scope   = "dev"
-      vm_id       = 204
-      description = "Test Swarm GPU"
-      tags        = ["terraform", "swarm"]
-      os          = "ubuntu-26"
-      cores       = 4
-      memory = {
-        dedicated = 8192
-        floating  = 0
-      }
-      on_boot           = true
-      startup_order     = 22
-      machine           = "q35"
-      bios              = "seabios"
-      scsi_hardware     = "virtio-scsi-single"
-      disk_datastore_id = "local-btrfs"
-      disks = [
-        { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
-        { size = 32, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 1 },
-      ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        model       = "virtio"
-        mac_address = "BC:24:11:78:A4:11"
-      }
-      cloudinit = {
-        username     = "root"
-        password     = var.universal_pass
-        address      = "dhcp"
-        datastore_id = "local-btrfs"
-      }
-      vendor_data_enabled = true
-      vendor_datastore_id = "local-btrfs"
+      vendor_datastore_id = "local"
     }
 
     swarm-qdevice = {
@@ -312,57 +229,16 @@ locals {
         { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
         { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 2 },
       ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        model       = "virtio"
-        mac_address = "BC:24:11:E2:2C:4D"
-      }
+      network_devices = [
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:E2:2C:4D", address = "dhcp" },
+      ]
       cloudinit = {
         username     = "root"
         password     = var.universal_pass
-        address      = "dhcp"
         datastore_id = "zfs-vm"
       }
       vendor_data_enabled = true
-      vendor_datastore_id = "zfs-cold"
-    }
-
-    swarm-qdevice-dev = {
-      env_scope   = "dev"
-      vm_id       = 206
-      description = "Test Swarm QDevice"
-      tags        = ["terraform", "swarm"]
-      os          = "debian-13"
-      cores       = 2
-      memory = {
-        dedicated = 4096
-        floating  = 0
-      }
-      on_boot           = true
-      startup_order     = 22
-      machine           = "q35"
-      bios              = "seabios"
-      scsi_hardware     = "virtio-scsi-single"
-      disk_datastore_id = "local-btrfs"
-      disks = [
-        { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
-        { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true },
-      ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        model       = "virtio"
-        mac_address = "BC:24:11:91:45:33"
-      }
-      cloudinit = {
-        username     = "root"
-        password     = var.universal_pass
-        address      = "dhcp"
-        datastore_id = "local-btrfs"
-      }
-      vendor_data_enabled = true
-      vendor_datastore_id = "local-btrfs"
+      vendor_datastore_id = "local"
     }
 
   }
@@ -379,6 +255,12 @@ locals {
   # imported instead of created; importing one that is not there fails the plan.
 
   pci_mapping_definitions = {
+    SATA = {
+      env_scope = "prod"
+      map = [
+        { id = "197b:0585", iommu_group = 18, path = "0000:c1:00.0", subsystem_id = "197b:0000" },
+      ]
+    }
     B50 = {
       env_scope = "prod"
       existing  = true
@@ -406,22 +288,44 @@ locals {
   }
 
   # ---------------------------------------------------------------------------
+  # Linux bridges | host-side networks that exist to serve guests
+  # ---------------------------------------------------------------------------
+  # vmbr1 is a port-less storage bridge: NFS and PBS traffic between the host,
+  # the storage VM and the docker VM stays in software on the node, never
+  # touching the physical NICs or the router. Jumbo frames are safe because no
+  # physical link is involved. The host address is per environment.
+
+  bridge_definitions = {
+    vmbr1 = {
+      address = var.storage_addr_pve
+      mtu     = 9000
+      comment = "Storage (NFS, PBS)"
+    }
+  }
+
+  # ---------------------------------------------------------------------------
   # Backup Jobs
   # ---------------------------------------------------------------------------
   # guests name entries in the definitions above, so a replaced guest is put
   # back in the job by the next apply. extra_vmids covers guests not managed
   # here.
 
+  # Retention is the PBS prune job's (applications/pbs role); the vzdump job
+  # keeps everything so the two never disagree. The storage VM is never in a
+  # job: it hosts the target. existing marks a job that predates Terraform on
+  # the node; it is imported instead of created (an import of a job that does
+  # not exist fails the plan).
+
   backup_job_definitions = {
     prod = {
       env_scope   = "prod"
       schedule    = "03:00"
-      storage     = "zfs-cold"
+      storage     = "pbs-fileserver"
       guests      = ["docker-lxc", "swarm-vm", "swarm-gpu"]
       extra_vmids = ["100"]
       fleecing    = { enabled = true, storage = "zfs-vm" }
       notes       = "{{guestname}}"
-      prune       = { keep-last = "3" }
+      prune       = { keep-all = "1" }
     }
   }
 
@@ -488,7 +392,7 @@ locals {
 
   vm_domain = {
     for name, cfg in local.active_vm :
-    name => lookup(cfg.cloudinit, "domain", lookup(local.segment_domain, tostring(lookup(cfg.network, "vlan_id", "")), null))
+    name => lookup(cfg.cloudinit, "domain", lookup(local.segment_domain, tostring(lookup(cfg.network_devices[0], "vlan_id", "")), null))
   }
 
   # ---------------------------------------------------------------------------
@@ -519,6 +423,8 @@ locals {
     }
   ]...)
 
+  # A VM floating disk without mp is attached raw and never formatted by the
+  # vendor data (a zpool member, for example); the guest owns its contents.
   vm_floating = merge([
     for name, cfg in local.active_vm : {
       for i, d in slice(cfg.disks, 1, length(cfg.disks)) : "${name}/${d.slot}" => {
@@ -526,14 +432,14 @@ locals {
         slot         = d.slot
         index        = i + 1 # guest-side scsi index, keeps the by-id path stable
         size         = d.size
-        mp           = d.mp
+        mp           = lookup(d, "mp", "")
         backup       = lookup(d, "backup", true)
         datastore_id = lookup(d, "datastore_id", cfg.disk_datastore_id)
         cache        = d.cache
         ssd          = d.ssd
         discard      = d.discard
         iothread     = d.iothread
-      } if lookup(d, "floating", false) && lookup(d, "mp", "") != ""
+      } if lookup(d, "floating", false)
     }
   ]...)
 

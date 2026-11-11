@@ -24,3 +24,27 @@ variable "ssh_authorized_keys" {
   type        = string
   sensitive   = true
 }
+
+# ---------------------------------------------------------------------------
+# Storage network | per-environment values from the mise profile
+# ---------------------------------------------------------------------------
+
+variable "storage_addr_pve" {
+  description = "Hypervisor address on the storage bridge (CIDR)"
+  type        = string
+}
+
+variable "storage_addr_fileserver" {
+  description = "Storage VM address on the storage bridge (CIDR)"
+  type        = string
+}
+
+variable "fileserver_hostid" {
+  description = "ZFS hostid of the storage VM, 8 hex digits. Written at first boot so a rebuilt VM imports its pool without -f"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}$", var.fileserver_hostid))
+    error_message = "fileserver_hostid must be 8 lowercase hex digits."
+  }
+}

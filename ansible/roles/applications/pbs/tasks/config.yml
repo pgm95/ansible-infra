@@ -1,0 +1,479 @@
+---
+# ============================================================================
+# PBS Role - Configuration
+# ============================================================================
+# proxmox-backup-manager is the only interface; every object is read first
+# (JSON) and written only on drift, so dry runs report what would change.
+
+- name: PBS | Validate configuration
+  ansible.builtin.assert:
+    that:
+      - pbs_datastores | rejectattr('name', 'defined') | list | length == 0
+      - pbs_datastores | rejectattr('path', 'match', '^/') | list | length == 0
+      - pbs_datastores | selectattr('prune', 'defined') | map(attribute='prune') | rejectattr('schedule', 'defined') | list | length == 0
+      - pbs_datastores | selectattr('verify', 'defined') | map(attribute='verify') | rejectattr('schedule', 'defined') | list | length == 0
+      - pbs_users | rejectattr('userid', 'search', '@pbs$') | list | length == 0
+      - pbs_users | rejectattr('password') | list | length == 0
+      - pbs_acls | rejectattr('path', 'match', '^/') | list | length == 0
+      - (pbs_proxy_cert | length > 0) == (pbs_proxy_key | length > 0)
+    fail_msg: >-
+      Invalid pbs configuration. Datastores need a name and an absolute path
+      (got: {{ pbs_datastores | map(attribute='name') | list }}), a declared
+      prune or verify job needs a schedule, users must be in the pbs realm with
+      a non-empty password (got: {{ pbs_users | map(attribute='userid') | list }}),
+      ACL paths must be absolute, and the proxy certificate and key come together.
+    success_msg: "Validated: pbs configuration"
+    quiet: true
+  tags: [pbs_config]
+
+- name: PBS | Check the server is installed
+  ansible.builtin.stat:
+    path: /usr/sbin/proxmox-backup-manager
+  register: __pbs_installed
+  tags: [pbs_config]
+
+- name: PBS | Skip configuration until the server is installed (check mode)
+  ansible.builtin.debug:
+    msg: "WARNING: proxmox-backup-manager is absent; PBS configuration is not previewed on a fresh host"
+  when: not __pbs_installed.stat.exists
+  tags: [pbs_config]
+
+- name: PBS | Configure the server
+  when: __pbs_installed.stat.exists
+  tags: [pbs_config]
+  block:
+    # ------------------------------------------------------------------------
+    # Service gating
+    # ------------------------------------------------------------------------
+    # A native ZFS mount has no mount unit for RequiresMountsFor to bind to,
+    # so the daemons are conditioned on the datastore paths being mounted.
+    - name: PBS | Ensure unit drop-in directories exist
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [proxmox-backup.service, proxmox-backup-proxy.service]
+
+    - name: PBS | Gate the daemons on their datastores being mounted
+      vars:
+        __pbs_gates: "{{ pbs_required_mounts if pbs_required_mounts | length > 0 else pbs_datastores | map(attribute='path') | list }}"
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.d/storage.conf"
+        content: |
+          # Managed by Ansible - applications/pbs role
+          [Unit]
+          After=zfs-mount.service zfs.target
+          {% for path in __pbs_gates | unique %}
+          ConditionPathIsMountPoint={{ path }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      loop: [proxmox-backup.service, proxmox-backup-proxy.service]
+      notify: PBS | Reload systemd
+      when: __pbs_gates | length > 0
+
+    - name: PBS | Remove the datastore gate where none is declared
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d/storage.conf"
+        state: absent
+      loop: [proxmox-backup.service, proxmox-backup-proxy.service]
+      notify: PBS | Reload systemd
+      when: pbs_required_mounts | length == 0 and pbs_datastores | length == 0
+
+    # ------------------------------------------------------------------------
+    # TLS identity
+    # ------------------------------------------------------------------------
+    # A fixed certificate from the secrets: PVE pins its fingerprint, so it
+    # must survive rebuilds. No backup copies: the source is the secrets
+    # backend, and timestamped copies of a private key only accumulate.
+    - name: PBS | Deploy the proxy certificate and key
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "/etc/proxmox-backup/{{ item.file }}"
+        owner: root
+        group: backup
+        mode: "0640"
+      loop:
+        - { file: proxy.pem, content: "{{ pbs_proxy_cert }}" }
+        - { file: proxy.key, content: "{{ pbs_proxy_key }}" }
+      loop_control:
+        label: "{{ item.file }}"
+      no_log: true
+      notify: PBS | Restart proxmox-backup-proxy
+      when: pbs_proxy_cert | length > 0
+
+    # The daemons read the zone once at start (glibc caches it for localtime_r);
+    # the PBS API reloads it after its own timezone call, an Ansible-set zone
+    # does not. A /etc/localtime newer than the running proxy means schedules
+    # would still fire in the old zone until a restart.
+    - name: PBS | Read the timezone link and the proxy start time
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          echo "$(stat -c %Y /etc/localtime) $(date -d "$(systemctl show proxmox-backup-proxy -p ExecMainStartTimestamp --value)" +%s 2>/dev/null || echo 0)"
+        executable: /bin/bash
+      register: __pbs_tz_times
+      changed_when: false
+      check_mode: false
+
+    - name: PBS | Restart the daemons that started before the current timezone
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+      loop: [proxmox-backup, proxmox-backup-proxy]
+      when:
+        - not ansible_check_mode
+        - (__pbs_tz_times.stdout.split() | last | int) > 0
+        - (__pbs_tz_times.stdout.split() | first | int) > (__pbs_tz_times.stdout.split() | last | int)
+
+    - name: PBS | Apply pending restarts now
+      ansible.builtin.meta: flush_handlers
+
+    - name: PBS | Enable and start the daemons
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: [proxmox-backup.service, proxmox-backup-proxy.service]
+
+    # From the served file itself; the manager's cert info has no machine
+    # readable output.
+    - name: PBS | Read the certificate fingerprint
+      ansible.builtin.command:
+        cmd: openssl x509 -in /etc/proxmox-backup/proxy.pem -noout -fingerprint -sha256
+      register: __pbs_cert_info
+      changed_when: false
+      check_mode: false
+
+    - name: PBS | Extract the fingerprint
+      ansible.builtin.set_fact:
+        __pbs_fingerprint: "{{ __pbs_cert_info.stdout.split('=') | last | trim }}"
+
+    - name: PBS | Assert the certificate fingerprint
+      ansible.builtin.assert:
+        that: __pbs_fingerprint | lower == pbs_proxy_fingerprint | lower
+        fail_msg: >-
+          The proxy certificate fingerprint is {{ __pbs_fingerprint }},
+          expected {{ pbs_proxy_fingerprint }}. The PVE storage pins the
+          expected value; check the certificate in the secrets.
+        success_msg: "Certificate fingerprint {{ __pbs_fingerprint }}"
+        quiet: true
+      when:
+        - pbs_proxy_fingerprint | length > 0
+        - not ansible_check_mode or pbs_proxy_cert | length == 0
+
+    # ------------------------------------------------------------------------
+    # Datastores
+    # ------------------------------------------------------------------------
+    - name: PBS | Read datastores
+      ansible.builtin.command:
+        cmd: proxmox-backup-manager datastore list --output-format json
+      register: __pbs_datastores_live
+      changed_when: false
+      check_mode: false
+
+    - name: PBS | Check datastore directories for an existing chunk store
+      ansible.builtin.stat:
+        path: "{{ item.path }}/.chunks"
+      loop: "{{ pbs_datastores }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: __pbs_chunks
+
+    - name: PBS | Read datastore directory ownership
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop: "{{ pbs_datastores }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: __pbs_dirs
+
+    # verify_chunkstore (reuse) requires the root to be exactly 0755 and
+    # owned by the backup user; a fresh create re-owns it but does not chmod.
+    - name: PBS | Assert datastore directories belong to the backup user with mode 0755
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists and item.stat.isdir
+          - item.stat.pw_name == pbs_datastore_owner
+          - item.stat.gr_name == pbs_datastore_owner
+          - item.stat.mode == '0755'
+        fail_msg: >-
+          {{ item.item.path }} must be a directory owned by
+          {{ pbs_datastore_owner }}:{{ pbs_datastore_owner }} with mode 0755
+          for PBS to adopt it (got: {{ item.stat.pw_name | default('missing') }}:{{ item.stat.gr_name | default('missing') }}
+          {{ item.stat.mode | default('missing') }}). Declare owner, group and mode on the dataset.
+        success_msg: "{{ item.item.path }} {{ pbs_datastore_owner }} 0755"
+        quiet: true
+      loop: "{{ __pbs_dirs.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: PBS | Check datastore directories are live mountpoints
+      ansible.builtin.command:
+        cmd: "findmnt -rno TARGET --mountpoint {{ item.path }}"
+      loop: "{{ pbs_datastores }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: __pbs_mounts
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: PBS | Assert datastore directories are mounted datasets
+      ansible.builtin.assert:
+        that: item.rc == 0
+        fail_msg: >-
+          {{ item.item.path }} is not a mountpoint; a datastore created there
+          would land on the root disk. Import the pool and mount the dataset first.
+        success_msg: "{{ item.item.path }} mounted"
+        quiet: true
+      loop: "{{ __pbs_mounts.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: PBS | Report datastores to create (check mode)
+      ansible.builtin.debug:
+        msg: "Datastore {{ item.item.name }} would be {{ 're-adopted' if item.stat.exists else 'created' }} at {{ item.item.path }}"
+      loop: "{{ __pbs_chunks.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      when:
+        - ansible_check_mode
+        - item.item.name not in __pbs_datastores_live.stdout | from_json | map(attribute='name')
+
+    # An existing chunk store is adopted as-is (a rebuilt VM); an empty
+    # dataset is initialised. The flag refuses the other case each way.
+    - name: PBS | Create datastores
+      ansible.builtin.command:
+        argv: >-
+          {{ ['proxmox-backup-manager', 'datastore', 'create', item.item.name, item.item.path]
+             + (['--comment', item.item.comment] if item.item.comment is defined else [])
+             + (['--gc-schedule', item.item.gc_schedule] if item.item.gc_schedule is defined else [])
+             + (['--verify-new', item.item.verify_new | bool | string | lower] if item.item.verify_new is defined else [])
+             + (['--reuse-datastore', 'true'] if item.stat.exists else []) }}
+      loop: "{{ __pbs_chunks.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - item.item.name not in __pbs_datastores_live.stdout | from_json | map(attribute='name')
+
+    - name: PBS | Update datastore options that drifted
+      vars:
+        __pbs_live: "{{ __pbs_datastores_live.stdout | from_json | selectattr('name', 'equalto', item.name) | first | default({}) }}"
+        __pbs_gc_drift: "{{ item.gc_schedule is defined and __pbs_live.get('gc-schedule', '') != item.gc_schedule }}"
+        __pbs_verify_drift: "{{ item.verify_new is defined and __pbs_live.get('verify-new', false) | bool != item.verify_new | bool }}"
+        __pbs_comment_drift: "{{ item.comment is defined and __pbs_live.get('comment', '') != item.comment }}"
+        __pbs_args: >-
+          {{ (['--gc-schedule', item.gc_schedule] if __pbs_gc_drift else [])
+             + (['--verify-new', item.verify_new | bool | string | lower] if __pbs_verify_drift else [])
+             + (['--comment', item.comment] if __pbs_comment_drift else []) }}
+      ansible.builtin.command:
+        argv: "{{ ['proxmox-backup-manager', 'datastore', 'update', item.name] + __pbs_args }}"
+      loop: "{{ pbs_datastores }}"
+      loop_control:
+        label: "{{ item.name }}"
+      changed_when: true
+      when:
+        - __pbs_live | length > 0
+        - __pbs_args | length > 0
+        - not ansible_check_mode
+
+    # ------------------------------------------------------------------------
+    # Prune and verify jobs
+    # ------------------------------------------------------------------------
+    # One of each per datastore, named after it, created when absent and
+    # updated when a declared option differs. Declared keys use underscores,
+    # the API hyphens. A prune job's keep options are its whole retention
+    # policy, so one that is no longer declared is removed from the job.
+    - name: PBS | Read prune and verify jobs
+      ansible.builtin.command:
+        cmd: "proxmox-backup-manager {{ item }} list --output-format json"
+      loop: [prune-job, verify-job]
+      register: __pbs_jobs
+      changed_when: false
+      check_mode: false
+
+    - name: PBS | Compute prune and verify job changes
+      vars:
+        __pbs_kind: "{{ item.0 }}"
+        __pbs_declared: "{{ item.1[__pbs_kind] }}"
+        __pbs_id: "{{ __pbs_kind ~ '-' ~ item.1.name }}"
+        __pbs_live_jobs: "{{ __pbs_jobs.results[0 if __pbs_kind == 'prune' else 1].stdout | from_json }}"
+        __pbs_live: "{{ __pbs_live_jobs | selectattr('id', 'equalto', __pbs_id) | first | default({}) }}"
+        __pbs_wanted: >-
+          {{ dict(__pbs_declared.keys() | map('replace', '_', '-') | zip(__pbs_declared.values()))
+             | combine({'store': item.1.name}) }}
+        __pbs_bool_defaults: { ignore-verified: true }
+        __pbs_exclusive: >-
+          {{ ['keep-last', 'keep-hourly', 'keep-daily', 'keep-weekly', 'keep-monthly', 'keep-yearly']
+             if __pbs_kind == 'prune' else [] }}
+        __pbs_args: >-
+          {%- set ns = namespace(args=[]) -%}
+          {%- for key, value in __pbs_wanted.items() -%}
+          {%-   if value is boolean -%}
+          {%-     if (__pbs_live.get(key, __pbs_bool_defaults.get(key, false)) | bool) != value -%}
+          {%-       set ns.args = ns.args + ['--' ~ key, value | ternary('true', 'false')] -%}
+          {%-     endif -%}
+          {%-   elif (__pbs_live.get(key, '') | string) != (value | string) -%}
+          {%-     set ns.args = ns.args + ['--' ~ key, value | string] -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- for key in __pbs_exclusive if key in __pbs_live and key not in __pbs_wanted -%}
+          {%-   set ns.args = ns.args + ['--delete', key] -%}
+          {%- endfor -%}
+          {{ ns.args | to_json }}
+      ansible.builtin.set_fact:
+        _pbs_job_changes: >-
+          {{ _pbs_job_changes | default([])
+             + [{'kind': __pbs_kind, 'id': __pbs_id, 'exists': __pbs_live | length > 0, 'args': __pbs_args | from_json}] }}
+      loop: >-
+        {{ (['prune'] | product(pbs_datastores | selectattr('prune', 'defined') | list) | list)
+           + (['verify'] | product(pbs_datastores | selectattr('verify', 'defined') | list) | list) }}
+      loop_control:
+        label: "{{ item.0 }}-{{ item.1.name }}"
+
+    - name: PBS | Report job drift (check mode)
+      ansible.builtin.debug:
+        msg: >-
+          Job {{ item.id }} would be {{ 'updated' if item.exists else 'created' }}:
+          {{ item.args | select('match', '^--') | unique | join(' ') }}
+      loop: "{{ _pbs_job_changes | default([]) }}"
+      loop_control:
+        label: "{{ item.id }}"
+      when:
+        - ansible_check_mode
+        - item.args | length > 0 or not item.exists
+
+    - name: PBS | Create prune and verify jobs
+      ansible.builtin.command:
+        argv: "{{ ['proxmox-backup-manager', item.kind ~ '-job', 'create', item.id] + item.args }}"
+      loop: "{{ _pbs_job_changes | default([]) }}"
+      loop_control:
+        label: "{{ item.id }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - not item.exists
+
+    - name: PBS | Update prune and verify jobs
+      ansible.builtin.command:
+        argv: "{{ ['proxmox-backup-manager', item.kind ~ '-job', 'update', item.id] + item.args }}"
+      loop: "{{ _pbs_job_changes | default([]) }}"
+      loop_control:
+        label: "{{ item.id }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - item.exists
+        - item.args | length > 0
+
+    # ------------------------------------------------------------------------
+    # Users and ACLs
+    # ------------------------------------------------------------------------
+    - name: PBS | Read users and ACLs
+      ansible.builtin.command:
+        cmd: "proxmox-backup-manager {{ item }} list --output-format json"
+      loop: [user, acl]
+      register: __pbs_access
+      changed_when: false
+      check_mode: false
+
+    # A password cannot be read back, so a short hash of it travels in the
+    # user's comment: a rotated password shows up as drift and is applied.
+    # Whatever holds the old password (a PVE storage definition) must follow.
+    - name: PBS | Compute user changes
+      vars:
+        __pbs_live: "{{ __pbs_access.results[0].stdout | from_json | selectattr('userid', 'equalto', item.userid) | first | default({}) }}"
+        __pbs_comment: "{{ (item.comment | default('', true) ~ ' (rev ' ~ (item.password | hash('sha256'))[:8] ~ ')') | trim }}"
+      ansible.builtin.set_fact:
+        _pbs_user_changes: >-
+          {{ _pbs_user_changes | default([])
+             + [{'userid': item.userid, 'exists': __pbs_live | length > 0, 'comment': __pbs_comment,
+                 'drift': __pbs_live.get('comment', '') != __pbs_comment}] }}
+      loop: "{{ pbs_users }}"
+      loop_control:
+        label: "{{ item.userid }}"
+      no_log: true
+
+    - name: PBS | Report user drift (check mode)
+      ansible.builtin.debug:
+        msg: "User {{ item.userid }} would be {{ 'updated (password and comment)' if item.exists else 'created' }}"
+      loop: "{{ _pbs_user_changes | default([]) }}"
+      loop_control:
+        label: "{{ item.userid }}"
+      when:
+        - ansible_check_mode
+        - item.drift or not item.exists
+
+    - name: PBS | Create users
+      ansible.builtin.command:
+        argv:
+          - proxmox-backup-manager
+          - user
+          - create
+          - "{{ item.userid }}"
+          - --password
+          - "{{ (pbs_users | selectattr('userid', 'equalto', item.userid) | first).password }}"
+          - --comment
+          - "{{ item.comment }}"
+      loop: "{{ _pbs_user_changes | default([]) }}"
+      loop_control:
+        label: "{{ item.userid }}"
+      no_log: true
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - not item.exists
+
+    - name: PBS | Update users
+      ansible.builtin.command:
+        argv:
+          - proxmox-backup-manager
+          - user
+          - update
+          - "{{ item.userid }}"
+          - --password
+          - "{{ (pbs_users | selectattr('userid', 'equalto', item.userid) | first).password }}"
+          - --comment
+          - "{{ item.comment }}"
+      loop: "{{ _pbs_user_changes | default([]) }}"
+      loop_control:
+        label: "{{ item.userid }}"
+      no_log: true
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - item.exists
+        - item.drift
+
+    # Additive on purpose: an entry removed from the inventory stays on the
+    # server, and so does anything granted there by hand.
+    - name: PBS | Apply ACLs
+      vars:
+        __pbs_acls_live: "{{ __pbs_access.results[1].stdout | from_json }}"
+        __pbs_acl_present: >-
+          {{ __pbs_acls_live | selectattr('path', 'equalto', item.path) | selectattr('roleid', 'equalto', item.role)
+             | selectattr('ugid', 'equalto', item.auth_id) | list | length > 0 }}
+      ansible.builtin.command:
+        argv: [proxmox-backup-manager, acl, update, "{{ item.path }}", "{{ item.role }}", --auth-id, "{{ item.auth_id }}"]
+      loop: "{{ pbs_acls }}"
+      loop_control:
+        label: "{{ item.path }} {{ item.role }} {{ item.auth_id }}"
+      changed_when: true
+      when:
+        - not __pbs_acl_present
+        - not ansible_check_mode or item.auth_id in __pbs_access.results[0].stdout | from_json | map(attribute='userid')
+
+    # ------------------------------------------------------------------------
+    # Notifications
+    # ------------------------------------------------------------------------
+    - name: PBS | Notifications
+      ansible.builtin.import_tasks: notifications.yml
+      when: pbs_notification_targets | length > 0 or pbs_notification_matchers | length > 0

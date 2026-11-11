@@ -12,7 +12,9 @@ resource "proxmox_virtual_environment_file" "vendor_data" {
 
   source_raw {
     data = templatefile("${path.module}/templates/vendor.yml.tftpl", {
-      disks = each.value.disks
+      disks    = each.value.disks
+      networks = each.value.network_devices
+      hostid   = lookup(each.value, "hostid", "")
     })
     file_name = "vendor-${each.key}.yml"
   }
@@ -21,8 +23,9 @@ resource "proxmox_virtual_environment_file" "vendor_data" {
 resource "proxmox_virtual_environment_vm" "vm" {
   for_each = local.active_vm
 
-  # hostpci refers to mappings by name, which Terraform cannot see as a reference.
-  depends_on = [proxmox_hardware_mapping_pci.pci]
+  # hostpci refers to mappings by name and network_device to bridges by name,
+  # neither of which Terraform can see as a reference.
+  depends_on = [proxmox_hardware_mapping_pci.pci, proxmox_network_linux_bridge.bridge]
 
   node_name   = var.pve_node_name
   vm_id       = each.value.vm_id
@@ -45,8 +48,11 @@ resource "proxmox_virtual_environment_vm" "vm" {
   # an unplanned reboot of every swarm manager at once costs quorum.
   reboot_after_update = false
 
+  # up_delay is a sleep after this guest starts, before the next order group;
+  # PVE waits for nothing else. Only guests others depend on set it.
   startup {
-    order = each.value.startup_order
+    order    = each.value.startup_order
+    up_delay = lookup(each.value, "startup_up_delay", null)
   }
 
   agent {
@@ -117,20 +123,32 @@ resource "proxmox_virtual_environment_vm" "vm" {
     }
   }
 
-  network_device {
-    bridge      = each.value.network.bridge
-    model       = lookup(each.value.network, "model", "virtio")
-    vlan_id     = lookup(each.value.network, "vlan_id", null)
-    mac_address = lookup(each.value.network, "mac_address", null)
-    firewall    = false
+  # netN in list order; ipconfigN below follows the same index. mtu and
+  # queues are VirtIO-only. Cloud-init never carries the MTU, but a VirtIO NIC
+  # with mtu set advertises it (host_mtu) and the guest driver adopts it.
+  dynamic "network_device" {
+    for_each = each.value.network_devices
+    content {
+      bridge      = network_device.value.bridge
+      model       = lookup(network_device.value, "model", "virtio")
+      vlan_id     = lookup(network_device.value, "vlan_id", null)
+      mac_address = lookup(network_device.value, "mac_address", null)
+      mtu         = lookup(network_device.value, "mtu", null)
+      queues      = lookup(network_device.value, "queues", null)
+      firewall    = false
+    }
   }
 
   initialization {
     datastore_id = lookup(each.value.cloudinit, "datastore_id", null)
 
-    ip_config {
-      ipv4 {
-        address = each.value.cloudinit.address
+    dynamic "ip_config" {
+      for_each = each.value.network_devices
+      content {
+        ipv4 {
+          address = ip_config.value.address
+          gateway = lookup(ip_config.value, "gateway", null)
+        }
       }
     }
 

@@ -1,0 +1,57 @@
+---
+# Host-level automounts rather than Docker NFS volumes: systemd retries the
+# mount, a container start never blocks on the server, and the paths are
+# visible to the host for debugging. Databases never live on these mounts.
+
+- name: NFS | Install the client
+  ansible.builtin.apt:
+    name: nfs-common
+    state: present
+
+# Only while nothing is mounted there: once the automount (or the export,
+# whose root belongs to the squashed uid) sits on the path, ownership is the
+# server's business and a chown would fail.
+- name: NFS | Create mountpoints
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ nfs_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: item.path not in ansible_facts['mounts'] | map(attribute='mount')
+
+- name: NFS | Declare the automounts
+  ansible.posix.mount:
+    src: "{{ item.src }}"
+    path: "{{ item.path }}"
+    fstype: nfs4
+    opts: "{{ item.options | default(nfs_mount_default_options) }}"
+    state: present
+    backup: true
+  loop: "{{ nfs_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __nfs_fstab
+
+- name: NFS | Resolve automount unit names
+  ansible.builtin.command:
+    cmd: "systemd-escape -p --suffix=automount {{ item.path }}"
+  loop: "{{ nfs_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __nfs_automount_units
+  changed_when: false
+  check_mode: false
+
+- name: NFS | Start the automounts
+  ansible.builtin.systemd_service:
+    name: "{{ item.stdout }}"
+    state: started
+    daemon_reload: "{{ __nfs_fstab is changed }}"
+  loop: "{{ __nfs_automount_units.results }}"
+  loop_control:
+    label: "{{ item.stdout }}"
+  when: not ansible_check_mode

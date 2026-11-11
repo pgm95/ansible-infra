@@ -1,0 +1,215 @@
+---
+# Notification targets and matchers are declared data: each entry is created
+# when absent and brought back to its declared options when it drifts. Only
+# the options an entry lists are managed; an option set to null is removed,
+# anything else is left as the product has it. Nothing is ever deleted, and an
+# object that is not declared (the built-in target and matcher included) is
+# not touched. `enabled` maps to the API's `disable` flag.
+#
+# Secrets cannot be read back, so a short hash of them travels in the object's
+# comment: a rotated secret shows up as drift with no version to bump. Fine
+# for long random secrets; do not reuse the pattern for weak ones.
+
+- name: PBS | Validate notification declarations
+  ansible.builtin.assert:
+    that:
+      - pbs_notification_targets | rejectattr('name', 'defined') | list | length == 0
+      - pbs_notification_targets | rejectattr('type', 'defined') | list | length == 0
+      - pbs_notification_targets | map(attribute='type') | difference(['sendmail', 'smtp', 'gotify', 'webhook']) | length == 0
+      - pbs_notification_targets | map(attribute='name') | unique | length == pbs_notification_targets | length
+      - pbs_notification_matchers | rejectattr('name', 'defined') | list | length == 0
+      - pbs_notification_matchers | map(attribute='name') | unique | length == pbs_notification_matchers | length
+      - >-
+        pbs_notification_targets | selectattr('secrets', 'defined') | map(attribute='secrets')
+        | map('dict2items') | flatten | rejectattr('value') | list | length == 0
+    fail_msg: >-
+      Invalid notification declarations. Every target needs a unique name and a
+      type of sendmail, smtp, gotify or webhook (got:
+      {{ pbs_notification_targets | map(attribute='name', default='unnamed') | list }}),
+      every matcher a unique name (got:
+      {{ pbs_notification_matchers | map(attribute='name', default='unnamed') | list }}),
+      and a declared secret must not be empty; check the secrets backend.
+    success_msg: >-
+      Validated: {{ pbs_notification_targets | length }} target(s),
+      {{ pbs_notification_matchers | length }} matcher(s)
+    quiet: true
+
+- name: PBS | Read notification targets
+  ansible.builtin.command:
+    cmd: "proxmox-backup-manager notification endpoint {{ item }} list --output-format json"
+  loop: "{{ pbs_notification_targets | map(attribute='type') | unique | list }}"
+  register: __pbs_targets_read
+  changed_when: false
+  check_mode: false
+
+- name: PBS | Read notification matchers
+  ansible.builtin.command:
+    cmd: proxmox-backup-manager notification matcher list --output-format json
+  register: __pbs_matchers_read
+  changed_when: false
+  check_mode: false
+
+- name: PBS | Index the live notification objects
+  ansible.builtin.set_fact:
+    _pbs_targets_live: >-
+      {{ dict(__pbs_targets_read.results | map(attribute='item')
+              | zip(__pbs_targets_read.results | map(attribute='stdout') | map('from_json'))) }}
+    _pbs_matchers_live: "{{ __pbs_matchers_read.stdout | from_json }}"
+    _pbs_target_changes: []
+    _pbs_matcher_changes: []
+
+# The computed arguments carry no secret; those are added where they are used.
+- name: PBS | Compute notification target changes
+  vars:
+    __pbs_live: "{{ _pbs_targets_live[item.type] | selectattr('name', 'equalto', item.name) | first | default({}) }}"
+    __pbs_secrets: "{{ item.secrets | default({}) }}"
+    __pbs_rev: "{{ (__pbs_secrets | dict2items | map(attribute='value') | join('\n') | hash('sha256'))[:8] }}"
+    __pbs_comment: "{{ ((item.options | default({})).comment | default('', true) ~ ' (rev ' ~ __pbs_rev ~ ')') | trim }}"
+    __pbs_wanted: >-
+      {{ item.options | default({})
+         | combine({'disable': not (item.enabled | default(true) | bool)})
+         | combine({'comment': __pbs_comment} if __pbs_secrets | length > 0 else {}) }}
+    __pbs_args: >-
+      {%- set ns = namespace(args=[]) -%}
+      {%- for key, value in __pbs_wanted.items() -%}
+      {%-   if value is none -%}
+      {%-     if key in __pbs_live -%}
+      {%-       set ns.args = ns.args + ['--delete', key] -%}
+      {%-     endif -%}
+      {%-   elif value is boolean -%}
+      {%-     if (__pbs_live.get(key, false) | bool) != value -%}
+      {%-       set ns.args = ns.args + ['--' ~ key, value | ternary('true', 'false')] -%}
+      {%-     endif -%}
+      {%-   elif value is string or value is number -%}
+      {%-     if (__pbs_live.get(key, '') | string) != (value | string) -%}
+      {%-       set ns.args = ns.args + ['--' ~ key, value | string] -%}
+      {%-     endif -%}
+      {%-   else -%}
+      {%-     if (__pbs_live.get(key, []) | map('string') | sort | list) != (value | map('string') | sort | list) -%}
+      {%-       for element in value -%}
+      {%-         set ns.args = ns.args + ['--' ~ key, element | string] -%}
+      {%-       endfor -%}
+      {%-     endif -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ ns.args | to_json }}
+  ansible.builtin.set_fact:
+    _pbs_target_changes: >-
+      {{ _pbs_target_changes
+         + [{'name': item.name, 'type': item.type, 'exists': __pbs_live | length > 0, 'args': __pbs_args | from_json}] }}
+  loop: "{{ pbs_notification_targets }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: PBS | Compute notification matcher changes
+  vars:
+    __pbs_live: "{{ _pbs_matchers_live | selectattr('name', 'equalto', item.name) | first | default({}) }}"
+    __pbs_wanted: >-
+      {{ item.options | default({})
+         | combine({'disable': not (item.enabled | default(true) | bool)}) }}
+    __pbs_args: >-
+      {%- set ns = namespace(args=[]) -%}
+      {%- for key, value in __pbs_wanted.items() -%}
+      {%-   if value is none -%}
+      {%-     if key in __pbs_live -%}
+      {%-       set ns.args = ns.args + ['--delete', key] -%}
+      {%-     endif -%}
+      {%-   elif value is boolean -%}
+      {%-     if (__pbs_live.get(key, false) | bool) != value -%}
+      {%-       set ns.args = ns.args + ['--' ~ key, value | ternary('true', 'false')] -%}
+      {%-     endif -%}
+      {%-   elif value is string or value is number -%}
+      {%-     if (__pbs_live.get(key, '') | string) != (value | string) -%}
+      {%-       set ns.args = ns.args + ['--' ~ key, value | string] -%}
+      {%-     endif -%}
+      {%-   else -%}
+      {%-     if (__pbs_live.get(key, []) | map('string') | sort | list) != (value | map('string') | sort | list) -%}
+      {%-       for element in value -%}
+      {%-         set ns.args = ns.args + ['--' ~ key, element | string] -%}
+      {%-       endfor -%}
+      {%-     endif -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ ns.args | to_json }}
+  ansible.builtin.set_fact:
+    _pbs_matcher_changes: >-
+      {{ _pbs_matcher_changes
+         + [{'name': item.name, 'exists': __pbs_live | length > 0, 'args': __pbs_args | from_json}] }}
+  loop: "{{ pbs_notification_matchers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: PBS | Report notification drift (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      Notification {{ item.kind }} {{ item.name }} would be
+      {{ 'updated' if item.exists else 'created' }}:
+      {{ item.args | select('match', '^--') | unique | join(' ') }}
+  loop: >-
+    {{ (_pbs_target_changes | map('combine', {'kind': 'target'}) | list)
+       + (_pbs_matcher_changes | map('combine', {'kind': 'matcher'}) | list) }}
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - ansible_check_mode
+    - item.args | length > 0 or not item.exists
+
+# Targets first: a matcher refers to its targets by name.
+- name: PBS | Create notification targets
+  vars:
+    __pbs_secrets: "{{ (pbs_notification_targets | selectattr('name', 'equalto', item.name) | first).secrets | default({}) }}"
+    __pbs_secret_args: >-
+      {{ __pbs_secrets | dict2items | map(attribute='key') | map('regex_replace', '^', '--')
+         | zip(__pbs_secrets | dict2items | map(attribute='value')) | flatten }}
+  ansible.builtin.command:
+    argv: "{{ ['proxmox-backup-manager', 'notification', 'endpoint', item.type, 'create', item.name] + item.args + __pbs_secret_args }}"
+  loop: "{{ _pbs_target_changes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: "{{ __pbs_secrets | length > 0 }}"
+  when:
+    - not ansible_check_mode
+    - not item.exists
+
+- name: PBS | Update notification targets
+  vars:
+    __pbs_secrets: "{{ (pbs_notification_targets | selectattr('name', 'equalto', item.name) | first).secrets | default({}) }}"
+    __pbs_secret_args: >-
+      {{ __pbs_secrets | dict2items | map(attribute='key') | map('regex_replace', '^', '--')
+         | zip(__pbs_secrets | dict2items | map(attribute='value')) | flatten }}
+  ansible.builtin.command:
+    argv: "{{ ['proxmox-backup-manager', 'notification', 'endpoint', item.type, 'update', item.name] + item.args + __pbs_secret_args }}"
+  loop: "{{ _pbs_target_changes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: "{{ __pbs_secrets | length > 0 }}"
+  when:
+    - not ansible_check_mode
+    - item.exists
+    - item.args | length > 0
+
+- name: PBS | Create notification matchers
+  ansible.builtin.command:
+    argv: "{{ ['proxmox-backup-manager', 'notification', 'matcher', 'create', item.name] + item.args }}"
+  loop: "{{ _pbs_matcher_changes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - not item.exists
+
+- name: PBS | Update notification matchers
+  ansible.builtin.command:
+    argv: "{{ ['proxmox-backup-manager', 'notification', 'matcher', 'update', item.name] + item.args }}"
+  loop: "{{ _pbs_matcher_changes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - item.exists
+    - item.args | length > 0

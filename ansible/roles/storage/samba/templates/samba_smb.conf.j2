@@ -1,0 +1,22 @@
+# Managed by Ansible - storage/samba role
+# https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html
+# Validate with: testparm -s
+{# Keys the role's own tasks depend on; they win over samba_global. #}
+{% set role_global = {'server role': 'standalone server', 'disable netbios': 'yes', 'smb ports': '445'} %}
+
+[global]
+{% for key, value in (samba_global | combine(role_global)).items() if value is not none %}
+    {{ key }} = {{ value }}
+{% endfor %}
+{% for share in samba_shares %}
+{% set options = samba_share_defaults | combine(share.options | default({})) %}
+{% if share.recycle | default(false) %}
+{% set options = options | combine({'vfs objects': ((options['vfs objects'] | default('', true)) ~ ' recycle') | trim}) | combine(samba_recycle_options) %}
+{% endif %}
+
+[{{ share.name }}]
+    path = {{ share.path }}
+{% for key, value in options.items() if value is not none %}
+    {{ key }} = {{ value }}
+{% endfor %}
+{% endfor %}

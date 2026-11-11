@@ -1,9 +1,6 @@
 ---
 # yaml-language-server: $schema=../schemas/host.schema.json
 
-# Prod hypervisor: ZFS pools nvme (guests) and sata (bulk data), Intel Arc Pro
-# B50 passed through to swarm-gpu.
-
 users_list:
   - name: pggm95
     password: "{{ lookup('env', 'UNIVERSAL_PASS') }}"
@@ -13,45 +10,35 @@ users_list:
 
 ## Boot and passthrough
 pve_kernel_cmdline: ["quiet", "iommu=pt"]
-pve_vfio_ids: ["8086:e212"]
+pve_vfio_ids: ["8086:e212", "197b:0585"] # B50, JMB585
 pve_module_blacklist: ["xe"]
-pve_vfio_softdeps: ["xe"]
+pve_vfio_softdeps: ["xe", "ahci"]
 
-## ZFS: zvols already bypass the ARC for data, so set a small ceiling.
-zfs_arc_max_gib: 8
+## ZFS
+zfs_arc_max_gib: 8 # zvols already bypass the ARC for data, so set a small ceiling
 zfs_import_pools: ["nvme"]
 zfs_scrub_pools: ["nvme"]
 zfs_trim_pools: ["nvme"]
 zfs_zed_enabled: true
 zfs_zed_settings:
-  ZED_EMAIL_ADDR: root
-  ZED_NOTIFY_INTERVAL_SECS: 3600
+  ZED_EMAIL_ADDR: root # auto-forwarded to the configured proxmox SMTP target
+  ZED_NOTIFY_INTERVAL_SECS: 3600 # Max one notification per event class per hour
   ZED_NOTIFY_VERBOSE: 1
   ZED_NOTIFY_DATA: 1
   ZED_SCRUB_AFTER_RESILVER: 1
-  ZED_USE_ENCLOSURE_LEDS: 1
-  ZED_SYSLOG_SUBCLASS_EXCLUDE: history_event
+  ZED_USE_ENCLOSURE_LEDS: 1 # Stock value shipped with packaged zed.rc
+  ZED_SYSLOG_SUBCLASS_EXCLUDE: history_event # Stock value shipped with packaged zed.rc
 
-## Unprivileged LXC identity and bind mounts
+## Unprivileged LXC identity
 pve_passthrough_ids:
   - { uid: 1000, gid: 1000 }
-pve_bind_sources:
-  - { path: /sata/apple, owner: 1000, group: 1000, mode: "0770", create: false }
-  - { path: /sata/media, owner: 1000, group: 1000, mode: "0770", create: false }
-  - { path: /sata/photos, owner: 1000, group: 1000, mode: "0770", create: false }
-  - { path: /sata/personal, owner: 1000, group: 1000, mode: "0770", create: false }
-pve_mount_guards: ["/sata/proxmox/cold"]
 
-## Storage
+## PVE Storage: local for everything except VM images and LXC rootdirs and pbs for backups.
 pve_storages:
   - name: local
     type: dir
     content: [iso, backup, snippets, vztmpl, import]
     options: { path: /var/lib/vz }
-  - name: zfs-cold
-    type: dir
-    content: [backup, iso, vztmpl, snippets, import]
-    options: { path: /sata/proxmox/cold, prune_backups: keep-all=1, is_mountpoint: "yes" }
   - name: zfs-vm
     type: zfspool
     content: [images]
@@ -60,12 +47,19 @@ pve_storages:
     type: zfspool
     content: [rootdir]
     options: { pool: nvme/lxc, mountpoint: /nvme/lxc, sparse: true }
+  - name: pbs-fileserver
+    type: pbs
+    content: [backup]
+    options:
+      server: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
+      datastore: pve
+      username: pve@pbs
+      password: "{{ lookup('env', 'FILESERVER_PBS_PASSWORD') }}"
+      fingerprint: "{{ lookup('env', 'FILESERVER_PBS_FINGERPRINT') }}"
 
-## Notifications. Everything goes to the iCloud SMTP target; the built-in
-## sendmail target is switched off and the built-in matcher re-pointed. The
-## role appends a hash of the password to the target's comment (drift marker).
+## PVE Notifications: Everything goes to the SMTP target
 pve_notification_targets:
-  - name: mail-to-root
+  - name: mail-to-root # built-in
     type: sendmail
     enabled: false
   - name: iCloud
@@ -78,11 +72,12 @@ pve_notification_targets:
       from-address: "noreply@{{ pve_local_domain }}"
       mailto-user: [pggm95@pve]
       author: "Proxmox VE - {{ inventory_hostname | upper }}"
+      # The role appends a hash of the password to the target's comment (drift marker)
       comment: "Send mail to pggm95@{{ pve_local_domain }}"
     secrets:
       password: "{{ lookup('env', 'SMTP_PASSWORD') }}"
 pve_notification_matchers:
-  - name: default-matcher
+  - name: default-matcher # built-in
     options:
       target: [iCloud]
       comment: Route all notifications to iCloud

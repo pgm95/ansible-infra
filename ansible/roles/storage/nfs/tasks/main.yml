@@ -1,0 +1,34 @@
+---
+# ============================================================================
+# NFS Role
+# ============================================================================
+
+- name: NFS | Validate configuration
+  ansible.builtin.assert:
+    that:
+      - not nfs_server_enabled or nfs_exports | length > 0
+      - nfs_exports | rejectattr('path', 'match', '^/') | list | length == 0
+      - nfs_exports | rejectattr('fsid', 'defined') | list | length == 0
+      - nfs_exports | map(attribute='fsid') | unique | length == nfs_exports | length
+      - nfs_exports | rejectattr('clients', 'defined') | list | length == 0
+      - nfs_mounts | rejectattr('path', 'match', '^/') | list | length == 0
+      - nfs_mounts | rejectattr('src', 'search', ':/') | list | length == 0
+      - nfs_threads | int > 0
+    fail_msg: >-
+      Invalid nfs configuration. An enabled server needs exports; every export
+      needs an absolute path, a unique fsid and a clients list (got:
+      {{ nfs_exports | map(attribute='path') | list }}); every mount needs an
+      absolute path and a server:/export src.
+    success_msg: "Validated: nfs configuration"
+    quiet: true
+  tags: [nfs_server, nfs_client]
+
+- name: NFS | Server
+  ansible.builtin.import_tasks: server.yml
+  when: nfs_server_enabled
+  tags: [nfs_server]
+
+- name: NFS | Client mounts
+  ansible.builtin.import_tasks: client.yml
+  when: nfs_mounts | length > 0
+  tags: [nfs_client]

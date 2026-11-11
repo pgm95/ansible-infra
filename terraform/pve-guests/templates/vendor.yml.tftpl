@@ -4,6 +4,9 @@
 # Host ZFS handles: compression, checksums, snapshots, TRIM (if autotrim=on)
 # Guest optimizations: noatime to reduce CoW write amplification
 # Device paths use /dev/disk/by-id/ for deterministic references
+# Disks without mp are left alone: the guest owns them (zpool members).
+# Network devices need nothing here: a VirtIO NIC with mtu= set advertises it
+# to the guest (host_mtu), and the driver adopts it at probe.
 %{ if length([for i, d in slice(disks, 1, length(disks)) : d if lookup(d, "mp", "") != ""]) > 0 ~}
 
 disk_setup:
@@ -40,7 +43,6 @@ bootcmd:
 %{ endif ~}
 %{ endfor ~}
 %{ endif ~}
-
 disable_root: false
 
 package_reboot_if_required: true
@@ -48,6 +50,15 @@ packages:
   - qemu-guest-agent
 
 runcmd:
+%{ if hostid != "" ~}
+  # ZFS hostid, before any ZFS-capable kernel runs: the SPL reads /etc/hostid
+  # at module load and a matching value lets a rebuilt guest import its pool
+  # without -f. Four little-endian bytes of 0x${hostid}, written once. Octal
+  # escapes (dash printf has no \x) inside a single-quoted YAML scalar, where
+  # backslashes are literal; a double-quoted one rejects them as YAML escapes
+  # and cloud-init then drops the whole vendor data.
+  - [sh, -c, '[ -s /etc/hostid ] || printf "${join("", [for i in [3, 2, 1, 0] : format("\\%03o", parseint(substr(hostid, i * 2, 2), 16))])}" > /etc/hostid']
+%{ endif ~}
   - systemctl enable --now qemu-guest-agent
   # Re-DHCP after cloud-init sets the hostname so the lease registers it rather than the image default
   - systemctl restart systemd-networkd

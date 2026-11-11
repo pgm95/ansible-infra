@@ -28,6 +28,31 @@
     - name: Gather facts after environment filter
       ansible.builtin.setup:
       tags: [always]
+    # The inventory names a guest by its role, not by what runs under that name
+    # today: while a VM is still being introduced, the name can resolve to the
+    # LXC it replaces. Everything below assumes a KVM guest (kernel install,
+    # reboot, ZFS), so refuse anything else before a single role runs.
+    - name: Refuse to provision a host that is not a KVM guest
+      ansible.builtin.assert:
+        that: ansible_facts['virtualization_type'] == 'kvm'
+        fail_msg: >-
+          {{ inventory_hostname }} is a {{ ansible_facts['virtualization_type'] }}
+          {{ ansible_facts['virtualization_role'] }}, not a KVM guest. The name
+          resolves to something this play must not touch (a container with the
+          same name, or the wrong environment); fix the inventory or DNS first.
+        success_msg: "KVM guest"
+        quiet: true
+      tags: [always]
+    # PBS install phase before every role: it brings the Proxmox kernel (ZFS
+    # built in) and one reboot, which the zfs role needs. A role listed twice
+    # under roles: shares one set of parameters, so the phases are split
+    # between pre_tasks and post_tasks instead.
+    - name: Install Proxmox Backup Server and the Proxmox kernel
+      ansible.builtin.import_role:
+        name: applications/pbs
+        tasks_from: install
+      when: pbs_enabled
+      tags: [pbs]
 
   roles:
     - role: common/users
@@ -42,6 +67,12 @@
     - role: common/firmware
       tags: [firmware]
       when: firmware_enabled
+    - role: storage/zfs
+      tags: [zfs]
+      when: zfs_import_pools | length > 0 or zfs_arc_max_gib | int > 0
+    - role: storage/smartd
+      tags: [smartd]
+      when: smartd_enabled
     - role: network/dns
       tags: [dns]
     - role: network/ntp
@@ -53,9 +84,24 @@
       tags: [tailscale]
       when:
         - tailscale_enabled
+    - role: storage/nfs
+      tags: [nfs]
+      when: nfs_server_enabled or nfs_mounts | length > 0
     - role: applications/docker
       tags: [docker]
       when: docker_enabled
-    - role: applications/samba
+    - role: storage/samba
       tags: [samba]
       when: samba_enabled
+    - role: network/firewall
+      tags: [firewall]
+      when: firewall_enabled
+
+  post_tasks:
+    # PBS config phase after the pool and its datasets exist.
+    - name: Configure Proxmox Backup Server
+      ansible.builtin.import_role:
+        name: applications/pbs
+        tasks_from: config
+      when: pbs_enabled
+      tags: [pbs]
