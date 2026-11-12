@@ -69,7 +69,17 @@ run = "ansible-playbook ansible/playbooks/vps.yml --check --diff"
 raw = true
 raw_args = true
 description = " "  # "First-time deployment with password authentication"
-# ssh_listen_addresses is emptied for the bootstrap: the tunnel address does not exist yet, and
-# binding sshd to it mid-play refuses every new connection the play opens (rsync). The next
-# vps:deploy over the tunnel applies the binding.
-run = "ansible-playbook ansible/playbooks/vps.yml --ask-pass --user root --extra-vars '{\"ansible_host\": \"{{ env.VPS_PUBLIC_IP }}\", \"ssh_listen_addresses\": []}'"
+# The bootstrap runs over the public address, before the tunnel exists, so the sshd binding is
+# deferred (ssh_listen_defer): binding to the tunnel address mid-play would refuse every new
+# connection the play opens (rsync). The second step runs the ssh role over the tunnel and
+# applies the binding; it fails visibly when the tunnel is not reachable from here. Arguments
+# go to the first step only.
+run = [
+  "ansible-playbook ansible/playbooks/vps.yml --ask-pass --user root --extra-vars '{\"ansible_host\": \"{{ env.VPS_PUBLIC_IP }}\", \"ssh_listen_defer\": true}'",
+  { task = "vps:bind" },
+]
+
+["vps:bind"]
+hide = true
+description = " "  # "Apply the sshd tunnel binding after a first run"
+run = "ansible-playbook ansible/playbooks/vps.yml --tags ssh"

@@ -114,21 +114,56 @@
   when: not ssh_root_keys_follow | bool
   tags: [ssh_keys]
 
+# A key is identified by its base64 blob, not by its line: the same key stored
+# with another comment, an options prefix or a CRLF ending is still present,
+# and comparing whole lines would append it again. Read-only, so a dry run
+# sees pending keys too. Append-only: lines already in the file are never
+# rewritten, whatever their form.
+- name: SSH | Find root keys missing behind the symlink
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      blob() { awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^AAAA/) { print $i; break } }'; }
+      keyfile=$(readlink -f /root/.ssh/authorized_keys)
+      present=$(tr -d '\r' < "$keyfile" 2>/dev/null | blob)
+      while IFS= read -r key; do
+        wanted=$(printf '%s\n' "$key" | tr -d '\r' | blob)
+        [ -n "$wanted" ] || continue
+        grep -qxF -- "$wanted" <<< "$present" && continue
+        printf '%s\n' "$key"
+        present=$(printf '%s\n%s\n' "$present" "$wanted")
+      done
+    stdin: "{{ ssh_authorized_keys | join('\n') }}"
+    executable: /bin/bash
+  register: __ssh_root_keys_missing
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when: ssh_root_keys_follow | bool
+  tags: [ssh_keys]
+
+- name: SSH | Report root keys to add (check mode)
+  ansible.builtin.debug:
+    msg: "{{ __ssh_root_keys_missing.stdout_lines | length }} root key(s) would be appended to the linked authorized_keys"
+  when:
+    - ansible_check_mode
+    - ssh_root_keys_follow | bool
+    - __ssh_root_keys_missing.stdout_lines | length > 0
+  tags: [ssh_keys]
+
 - name: Add SSH keys to root user through the symlink
   ansible.builtin.shell:
     cmd: |
       keyfile=$(readlink -f /root/.ssh/authorized_keys)
-      while IFS= read -r key; do
-        grep -qxF -- "$key" "$keyfile" && continue
-        printf '%s\n' "$key" >> "$keyfile"
-        echo added
-      done
-    stdin: "{{ ssh_authorized_keys | join('\n') }}"
+      [ -z "$(tail -c1 "$keyfile")" ] || printf '\n' >> "$keyfile"
+      cat >> "$keyfile"
+    stdin: "{{ __ssh_root_keys_missing.stdout }}"
     executable: /bin/bash
-  register: __ssh_root_keys_appended
-  changed_when: "'added' in __ssh_root_keys_appended.stdout"
+  changed_when: true
   no_log: true
-  when: ssh_root_keys_follow | bool
+  when:
+    - ssh_root_keys_follow | bool
+    - __ssh_root_keys_missing.stdout_lines | length > 0
   tags: [ssh_keys]
 
 - name: Add SSH keys for users
@@ -220,10 +255,17 @@
 # status. ip_nonlocal_bind lets the bind succeed before the address exists;
 # connections arrive once the interface comes up. Unit ordering cannot solve
 # this: After= waits for a daemon, not for an address.
+#
+# ssh_listen_defer keeps the declaration but does not bind in this run: a
+# bootstrap over the public address, before the tunnel exists. The inventory
+# value stays visible that way, so the check at the end of this file can tell
+# a deferred binding from a missing one.
 
 - name: SSH | Bind sshd to declared addresses
   tags: [ssh_config]
-  when: ssh_listen_addresses | length > 0
+  when:
+    - ssh_listen_addresses | length > 0
+    - not ssh_listen_defer | bool
   block:
     - name: SSH | Validate listen addresses
       ansible.builtin.assert:
@@ -271,7 +313,7 @@
 
 - name: SSH | Remove sshd address binding
   tags: [ssh_config]
-  when: ssh_listen_addresses | length == 0
+  when: ssh_listen_addresses | length == 0 or ssh_listen_defer | bool
   block:
     - name: SSH | Remove sshd listen drop-in
       ansible.builtin.file:
@@ -316,32 +358,61 @@
         success_msg: "sshd effective: password auth {{ ssh_password_authentication | ternary('yes', 'no') }}, root login {{ ssh_permit_root_login }}"
         quiet: true
 
-- name: SSH | Verify sshd listeners
-  tags: [ssh_config]
-  when:
-    - ssh_listen_addresses | length > 0
-    - not ansible_check_mode
+# Runs on every invocation of the play, whatever tags it was started with: a
+# host that declares listen addresses but answers elsewhere has lost a layer of
+# protection, and nothing else would say so. The usual causes are a bootstrap
+# whose follow-up never ran and a hand edit. Read-only, so a dry run reports
+# it too; it warns where a real run stops.
+- name: SSH | Verify sshd listens where declared
+  tags: [always]
+  when: ssh_listen_addresses | length > 0
+  vars:
+    __ssh_listen_want: "{{ (ssh_listen_addresses + ['127.0.0.1']) | map('regex_replace', '$', ':22') | list }}"
+    __ssh_listen_have: "{{ __ssh_listeners.stdout_lines | default([]) | map('split') | map(attribute=3) | list }}"
+    __ssh_listen_extra: "{{ __ssh_listen_have | difference(__ssh_listen_want) }}"
+    __ssh_listen_missing: "{{ __ssh_listen_want | difference(__ssh_listen_have) }}"
   block:
     - name: SSH | Read sshd listeners
       ansible.builtin.command: ss -Hltn sport = :22
       register: __ssh_listeners
       changed_when: false
+      check_mode: false
 
-    - name: SSH | Report sshd listeners
+    - name: SSH | Report a deferred sshd binding
       ansible.builtin.debug:
-        msg: "sshd listening on: {{ __ssh_listeners.stdout_lines | map('split') | map(attribute=3) | join(', ') }}"
+        msg: >-
+          WARNING: sshd on {{ inventory_hostname }} listens on {{ __ssh_listen_have | join(', ') }},
+          not only on the declared {{ __ssh_listen_want | join(', ') }}. This run defers
+          the binding; a run of the ssh role over the tunnel applies it.
+      when: ssh_listen_defer | bool
 
-    - name: SSH | Assert sshd listens on each declared address and loopback
+    - name: SSH | Report sshd listeners that differ from the declaration (check mode)
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: sshd on {{ inventory_hostname }} listens on {{ __ssh_listen_have | join(', ') }},
+          declared is {{ __ssh_listen_want | join(', ') }}; a real run stops here unless the
+          ssh role applies the binding first
+      when:
+        - ansible_check_mode
+        - not ssh_listen_defer | bool
+        - __ssh_listen_extra | length > 0 or __ssh_listen_missing | length > 0
+
+    - name: SSH | Assert sshd listens on the declared addresses and nowhere else
       ansible.builtin.assert:
         that:
-          - (item ~ ':22') in __ssh_listeners.stdout
+          - __ssh_listen_extra | length == 0
+          - __ssh_listen_missing | length == 0
         fail_msg: >-
-          sshd is not listening on {{ item }}:22 after the restart
-          (got: {{ __ssh_listeners.stdout_lines | map('split') | map(attribute=3) | join(', ') }}).
-          Check the sshd journal for a bind failure.
-        success_msg: "sshd bound to {{ item }}:22"
+          sshd on {{ inventory_hostname }} listens on {{ __ssh_listen_have | join(', ') | default('nothing', true) }},
+          declared is {{ __ssh_listen_want | join(', ') }}. The binding was never applied
+          (a first run without its follow-up), was removed by hand, or failed to
+          bind (check the sshd journal). Run the ssh role over the tunnel:
+          --tags ssh.
+        success_msg: "sshd bound to {{ __ssh_listen_have | join(', ') }}"
         quiet: true
-      loop: "{{ ssh_listen_addresses + ['127.0.0.1'] }}"
+      when:
+        - not ansible_check_mode
+        - not ssh_listen_defer | bool
 
 - name: Display SSH configuration summary
   ansible.builtin.debug:

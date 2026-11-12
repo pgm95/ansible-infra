@@ -105,6 +105,17 @@ argument_specs:
         type: list
         elements: str
         default: []
+
+      ssh_listen_defer:
+        description: |
+          Keep ssh_listen_addresses declared but do not bind in this run, and
+          remove a binding that exists. For a bootstrap over the public
+          address, before the tunnel exists. Passed at run time, never set in
+          the inventory. The role reports the deferred state on every run
+          until the binding is applied.
+        type: bool
+        default: false
+
       ssh_remove_dropins:
         description: |
           File names under /etc/ssh/sshd_config.d to delete, for provider
