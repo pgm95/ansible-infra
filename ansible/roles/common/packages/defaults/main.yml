@@ -7,48 +7,13 @@
 #   _var       = Interface (passed between tasks/templates/handlers)
 #   role_var   = Role output (computed, used across task files)
 #
-# System package installation with feature flags for modular deployments.
-# All variables are user-configurable via group_vars or host_vars.
+# System package installation. The role knows no package names: the inventory
+# declares named sets and each host picks the sets it wants.
 #
-# Purpose: Install base packages and optional feature sets
+# Purpose: Install declared package sets and per-host extras
 
 packages_fullupgrade: false
-packages_install_base: false
-packages_install_shell: false
-packages_install_network: false
+packages_sets: {} # (dict) Named package lists declared in the inventory. Format: { name: [pkg, ...] }
+packages_install_sets: [] # (list) Names of the sets from packages_sets this host installs
 packages_extra_list: [] # (list) Additional packages defined in host_vars
 packages_apt_pins: {} # (dict) APT preferences pins. Format: { pkg: { version: "x.y.z*", priority: 1001 } }
-
-packages_base_list:
-  - apt-transport-https
-  - ca-certificates
-  - xz-utils
-  - gnupg
-  - rsync
-  - curl
-  - python3-debian # required on the target by deb822_repository (docker, amd-ctk repos)
-  - wget
-  - bash
-  - git
-
-packages_shell_list:
-  - bash-completion
-  - ripgrep
-  - screen
-  - sudo
-  - less
-  - tree
-  - gawk
-  - nano
-  - bat
-  - fzf
-  - lsd
-  - jq
-
-packages_network_list:
-  - bind9-dnsutils
-  - traceroute
-  - net-tools
-  - ethtool
-  - whois
-  - nmap

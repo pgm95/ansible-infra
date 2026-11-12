@@ -66,6 +66,13 @@
     - users_list | default([]) | length > 0
     - item.name != 'root'
 
+# visudo validates the drop-in below, and not every image ships sudo.
+- name: Install sudo for users granted sudo access
+  ansible.builtin.apt:
+    name: sudo
+    state: present
+  when: users_list | default([]) | selectattr('sudo_access', 'defined') | selectattr('sudo_access') | rejectattr('name', 'equalto', 'root') | list | length > 0
+
 - name: Configure sudo access for users
   ansible.builtin.lineinfile:
     path: /etc/sudoers.d/{{ item.name }}

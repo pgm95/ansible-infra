@@ -25,6 +25,12 @@
   ansible.builtin.set_fact:
     _haproxy_service_present: "{{ __haproxy_bin.stat.exists or not ansible_check_mode }}"
 
+# deb822_repository runs on the target and needs this module there.
+- name: HAProxy | Install the repository module dependency
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+
 - name: HAProxy | Add the HAProxy repository
   ansible.builtin.deb822_repository:
     name: haproxy

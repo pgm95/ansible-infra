@@ -20,9 +20,9 @@ argument_specs:
         type: bool
         default: false
       nfs_threads:
-        description: nfsd thread count
+        description: nfsd thread count; 0 leaves the packaged default
         type: int
-        default: 16
+        default: 0
       nfs_listen_address:
         description: Address nfsd listens on; empty means every address
         type: str
@@ -83,5 +83,6 @@ argument_specs:
             description: Mount options; replaces nfs_mount_default_options when set
             type: str
       nfs_mount_default_options:
-        description: Mount options for every client mount without its own
+        description: Mount options for every client mount without its own; empty mounts with the system defaults
         type: str
+        default: ""

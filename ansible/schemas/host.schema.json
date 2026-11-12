@@ -166,38 +166,22 @@
       "type": "boolean",
       "description": "Perform full system upgrade"
     },
-    "packages_install_base": {
-      "type": "boolean",
-      "description": "Install base packages"
+    "packages_sets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "Named package lists; a host selects sets by name in packages_install_sets"
     },
-    "packages_install_shell": {
-      "type": "boolean",
-      "description": "Install shell utilities"
-    },
-    "packages_install_network": {
-      "type": "boolean",
-      "description": "Install network utilities"
-    },
-    "packages_base_list": {
+    "packages_install_sets": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Base packages to install"
-    },
-    "packages_shell_list": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Shell packages to install"
-    },
-    "packages_network_list": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Network packages to install"
+      "description": "Names of the sets from packages_sets this host installs"
     },
     "packages_extra_list": {
       "type": "array",
@@ -1370,7 +1354,7 @@
     },
     "smartd_devicescan_options": {
       "type": "string",
-      "description": "DEVICESCAN directives"
+      "description": "DEVICESCAN directives (empty leaves the packaged smartd.conf alone)"
     },
     "smartd_mail_to": {
       "type": "string",
@@ -1387,8 +1371,8 @@
     },
     "nfs_threads": {
       "type": "integer",
-      "minimum": 1,
-      "description": "nfsd threads"
+      "minimum": 0,
+      "description": "nfsd threads (0 = packaged default)"
     },
     "nfs_listen_address": {
       "type": "string",

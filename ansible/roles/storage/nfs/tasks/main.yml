@@ -3,6 +3,9 @@
 # NFS Role
 # ============================================================================
 
+# Tagged always so that skipping a phase cannot drop the validation, and gated
+# on the tags the run was started with so that an unrelated invocation does not
+# drag it in.
 - name: NFS | Validate configuration
   ansible.builtin.assert:
     that:
@@ -13,7 +16,7 @@
       - nfs_exports | rejectattr('clients', 'defined') | list | length == 0
       - nfs_mounts | rejectattr('path', 'match', '^/') | list | length == 0
       - nfs_mounts | rejectattr('src', 'search', ':/') | list | length == 0
-      - nfs_threads | int > 0
+      - nfs_threads | int >= 0
     fail_msg: >-
       Invalid nfs configuration. An enabled server needs exports; every export
       needs an absolute path, a unique fsid and a clients list (got:
@@ -21,7 +24,10 @@
       absolute path and a server:/export src.
     success_msg: "Validated: nfs configuration"
     quiet: true
-  tags: [nfs_server, nfs_client]
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|nfs(_.+)?)$') | list | length > 0
+    - "'nfs' not in ansible_skip_tags"
 
 - name: NFS | Server
   ansible.builtin.import_tasks: server.yml

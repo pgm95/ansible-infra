@@ -16,8 +16,9 @@ argument_specs:
         type: bool
         default: false
       smartd_devicescan_options:
-        description: Directives appended to DEVICESCAN
+        description: Directives after DEVICESCAN in smartd.conf; empty leaves the packaged file alone
         type: str
+        default: ""
       smartd_mail_to:
         description: Alert recipient; empty keeps alerts in the journal
         type: str
@@ -25,4 +26,4 @@ argument_specs:
       smartd_ata_timeout:
         description: SCSI command timeout for ATA disks in seconds, 0 to leave the default
         type: int
-        default: 180
+        default: 0

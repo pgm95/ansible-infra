@@ -7,8 +7,7 @@
 packages_fullupgrade: true # the pbs role holds the kernel, ZFS and PBS packages; everything else follows the repositories
 
 system_timezone: America/Chicago # Same zone as the hypervisor
-packages_install_shell: true
-packages_install_network: true
+packages_install_sets: [base, shell, network]
 
 net_dns_configure: true
 net_dns_mode: dhcp
@@ -162,9 +161,17 @@ zfs_datasets:
 
 ## SMART self-tests for the passed-through disks
 smartd_enabled: true
+# All attributes, offline data collection, attribute autosave, temperature
+# warnings at 45 and 50 degrees, a short self-test daily at 02:00 and a long
+# one on Saturdays at 03:00.
+smartd_devicescan_options: "-d removable -n standby,15,q -a -o on -S on -W 4,45,50 -s (S/../.././02|L/../../6/03)"
+# The pool's disks have no SCT ERC and can spend minutes on a bad sector; at
+# the kernel's 30 s the link is reset and ZFS faults the vdev.
+smartd_ata_timeout: 180
 
 ## NFSv4.2 server reachable from the storage bridge alone
 nfs_server_enabled: true
+nfs_threads: 16
 nfs_listen_address: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
 nfs_cld_storagedir: /sata/system/nfs
 # Every client is squashed to the data owner (same uid Samba serves as): files born over either protocol look the same on the pool.

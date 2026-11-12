@@ -22,7 +22,7 @@
 # ============================================================================
 
 nfs_server_enabled: false # (boolean) Run nfs-kernel-server with the exports below
-nfs_threads: 16 # (integer) nfsd threads; watch /proc/fs/nfsd/pool_stats sockets-enqueued before raising
+nfs_threads: 0 # (integer) nfsd threads; 0 leaves the packaged default. Watch /proc/fs/nfsd/pool_stats sockets-enqueued before raising
 nfs_listen_address: "" # (string) Address nfsd binds ([nfsd] host); empty binds everywhere
 nfs_cld_storagedir: "" # (string) nfsdcld client-recovery database directory; keep it on the pool so
                        #   a rebuilt server honours the grace period instead of dropping client locks
@@ -38,4 +38,5 @@ nfs_required_mounts: [] # (list) Mountpoints nfs-server waits for; defaults to t
 # ============================================================================
 
 nfs_mounts: [] # (list) {src, path, options}. Host-level automounts, bind the paths into containers
-nfs_mount_default_options: nfsvers=4.2,hard,timeo=600,retrans=2,nconnect=4,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=30s # (string)
+nfs_mount_default_options: "" # (string) Options for every mount without its own; empty mounts with the system defaults.
+                              #   Timeouts, hard or soft, connection count and automounting are site policy

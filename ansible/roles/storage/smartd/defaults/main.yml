@@ -9,10 +9,9 @@
 # findings stay in the journal.
 
 smartd_enabled: false # (boolean) Manage smartmontools on this host
-# DEVICESCAN directives: all attributes, offline data collection, attribute
-# autosave, temperature deltas, daily short and weekly long self-tests.
-smartd_devicescan_options: "-d removable -n standby,15,q -a -o on -S on -W 4,45,50 -s (S/../.././02|L/../../6/03)" # (string)
-smartd_mail_to: "" # (string) Recipient for smartd alerts; empty disables mailing (journal only)
-smartd_ata_timeout: 180 # (integer) SCSI command timeout in seconds for ATA disks; 0 leaves the kernel default (30 s).
+smartd_devicescan_options: "" # (string) Directives after DEVICESCAN in smartd.conf (attributes, self-test schedule,
+                              #   temperature limits). Empty leaves the packaged smartd.conf alone
+smartd_mail_to: "" # (string) Recipient for smartd alerts, appended to the managed DEVICESCAN line; empty keeps alerts in the journal
+smartd_ata_timeout: 0 # (integer) SCSI command timeout in seconds for ATA disks; 0 leaves the kernel default (30 s).
                         #   Drives without SCT ERC can take longer than 30 s on a bad sector, and the
                         #   kernel would otherwise reset the link

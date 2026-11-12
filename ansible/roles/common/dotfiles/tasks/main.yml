@@ -83,6 +83,12 @@
     # Phase 2: Sync Repository to Remote Host
     # ========================================================================
 
+    # synchronize needs rsync on both ends.
+    - name: Dotfiles | Install rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+
     - name: Dotfiles | Ensure remote staging directory exists
       ansible.builtin.file:
         path: "{{ dotfiles_staging_dir }}"
@@ -99,6 +105,10 @@
         recursive: true
         owner: false
         group: false
+        # Under a play with become, synchronize wraps the remote rsync in sudo
+        # even when the connection is already root, and a host is not
+        # guaranteed to have sudo. Root needs no wrapper.
+        rsync_path: "{{ 'rsync' if ansible_user | default('root') == 'root' else omit }}"
         rsync_opts:
           - "--exclude=.git"
       when: not ansible_check_mode

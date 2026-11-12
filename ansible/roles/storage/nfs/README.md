@@ -14,7 +14,7 @@ ZFS `sharenfs` is never used; the zfs role forces it off so this file is the onl
 
 ## Client
 
-`nfs_mounts` become fstab automounts (`nfsvers=4.2,hard,timeo=600,retrans=2,nconnect=4,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=30s`) started immediately. Bind the paths into containers; keep databases on local disk.
+`nfs_mounts` become fstab entries with the options the inventory declares (`nfs_mount_default_options`, or `options` on a mount), and their automount units are started immediately. The role ships no mount options. Bind the paths into containers; keep databases on local disk.
 
 ## Tags
 

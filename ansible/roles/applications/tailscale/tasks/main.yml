@@ -17,9 +17,13 @@
 
 - name: Load configuration
   ansible.builtin.import_tasks: load_config.yml
-  # _ts_* facts are prerequisites for every subtag below. Listed explicitly
-  # rather than tagged always so unrelated invocations don't drag them in.
-  tags: [tailscale_validate, tailscale_install, tailscale_config, tailscale_ssh, tailscale_status]
+  # _ts_* facts are prerequisites for every subtag below. Tagged always so that
+  # skipping a phase cannot drop them, and gated on the tags the run was started
+  # with so that an unrelated invocation does not drag them in.
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|tailscale(_.+)?)$') | list | length > 0
+    - "'tailscale' not in ansible_skip_tags"
 
 - name: Validate configuration
   ansible.builtin.import_tasks: validate.yml

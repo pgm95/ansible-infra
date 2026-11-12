@@ -11,23 +11,15 @@
 # ============================================================================
 # Pre-Configuration Validation
 # ============================================================================
-# Every phase depends on knowing this is a PVE 9 host, so the preamble carries
-# every phase tag.
+# Every phase depends on knowing this is a PVE 9 host. The preamble is tagged
+# always so that skipping a phase cannot drop it, and gated on the tags the run
+# was started with so that an unrelated invocation does not drag it in.
 
 - name: PVE | Validate host
-  tags:
-    - pve_host_repos
-    - pve_host_boot
-    - pve_host_vfio
-    - pve_host_sysctl
-    - pve_host_idmap
-    - pve_host_mounts
-    - pve_host_nag
-    - pve_host_storage
-    - pve_host_datacenter
-    - pve_host_access
-    - pve_host_acme
-    - pve_host_notifications
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|proxmox(_.+)?)$') | list | length > 0
+    - "'proxmox' not in ansible_skip_tags"
   block:
     - name: PVE | Read pve-manager package state
       ansible.builtin.command:
@@ -87,31 +79,31 @@
 
 - name: PVE | APT repositories
   ansible.builtin.import_tasks: repos.yml
-  tags: [pve_host_repos]
+  tags: [proxmox_repos]
 
 - name: PVE | Kernel command line
   ansible.builtin.import_tasks: boot.yml
-  tags: [pve_host_boot]
+  tags: [proxmox_boot]
 
 - name: PVE | PCI passthrough modules
   ansible.builtin.import_tasks: vfio.yml
-  tags: [pve_host_vfio]
+  tags: [proxmox_vfio]
 
 - name: PVE | Kernel parameters
   ansible.builtin.import_tasks: sysctl.yml
-  tags: [pve_host_sysctl]
+  tags: [proxmox_sysctl]
 
 - name: PVE | Unprivileged LXC identity
   ansible.builtin.import_tasks: idmap.yml
-  tags: [pve_host_idmap]
+  tags: [proxmox_idmap]
 
 - name: PVE | Bind mount sources
   ansible.builtin.import_tasks: mounts.yml
-  tags: [pve_host_mounts]
+  tags: [proxmox_mounts]
 
 - name: PVE | Subscription nag
   ansible.builtin.import_tasks: nag.yml
-  tags: [pve_host_nag]
+  tags: [proxmox_nag]
 
 # ============================================================================
 # API Objects
@@ -130,23 +122,23 @@
     - name: PVE | Storage
       ansible.builtin.import_tasks: storage.yml
       when: pve_storages | length > 0
-      tags: [pve_host_storage]
+      tags: [proxmox_storage]
 
     - name: PVE | Datacenter and node options
       ansible.builtin.import_tasks: datacenter.yml
-      tags: [pve_host_datacenter]
+      tags: [proxmox_datacenter]
 
     - name: PVE | Users, tokens and ACLs
       ansible.builtin.import_tasks: access.yml
       when: pve_users | length > 0
-      tags: [pve_host_access]
+      tags: [proxmox_access]
 
     - name: PVE | ACME
       ansible.builtin.import_tasks: acme.yml
       when: pve_acme_domains | length > 0
-      tags: [pve_host_acme]
+      tags: [proxmox_acme]
 
 - name: PVE | Notifications
   ansible.builtin.import_tasks: notifications.yml
   when: pve_notification_targets | length > 0 or pve_notification_matchers | length > 0
-  tags: [pve_host_notifications]
+  tags: [proxmox_notifications]

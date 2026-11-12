@@ -28,7 +28,7 @@
     src: "{{ item.src }}"
     path: "{{ item.path }}"
     fstype: nfs4
-    opts: "{{ item.options | default(nfs_mount_default_options) }}"
+    opts: "{{ item.options | default(nfs_mount_default_options) | default('defaults', true) }}"
     state: present
     backup: true
   loop: "{{ nfs_mounts }}"

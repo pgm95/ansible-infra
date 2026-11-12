@@ -181,7 +181,7 @@ Setting `docker_wait_for_tailscale: true` drops `/etc/systemd/system/docker.serv
 - `live-restore` is automatically disabled when `docker_swarm_enabled: true`.
 - `docker_metrics_enabled: true` forces `experimental: true` in daemon.json (required by dockerd for the metrics endpoint).
 - The AMD Container Toolkit apt suite is auto-resolved from the host distribution. Supported: Debian 12/13, Ubuntu 22.04/24.04. Debian 12 and Ubuntu 22.04 use the `jammy` suite; Debian 13 and Ubuntu 24.04 use `noble`.
-- The role exposes a tier-1 `docker` tag (whole role) and tier-2 subtags `docker_install`, `docker_daemon`, `docker_gpu` for granular targeting. The `Gather facts` and `Validate target OS` preamble tasks carry all three subtags so any subtag invocation pulls them in.
+- The role exposes a tier-1 `docker` tag (whole role) and tier-2 subtags `docker_install`, `docker_daemon`, `docker_gpu` for granular targeting. The preamble tasks (fact gather, OS validation, the installed check) are tagged `always` and gated on the run's tags, so they run for any `docker` or `docker_*` invocation, survive `--skip-tags` of a single phase, and stay out of unrelated runs.
 
 ### Upgrade workflow
 

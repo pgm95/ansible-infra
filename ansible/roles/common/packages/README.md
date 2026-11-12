@@ -1,14 +1,14 @@
 # Packages Role
 
-System package installation with feature flags and lock management for unattended-upgrades.
+System package installation from sets declared in the inventory, with lock management for unattended-upgrades.
 
 ## Purpose
 
-Installs optional package categories and ad-hoc extras with automatic system upgrades and APT lock handling. All features are off by default -- enable in group_vars or host_vars.
+Installs the package sets a host selects, plus ad-hoc extras, with optional system upgrades and APT lock handling. The role ships no package names: sets are declared in group_vars or host_vars, and nothing is installed until a host selects one.
 
 ## Features
 
-- Feature-based package categories (base, shell, network)
+- Named package sets declared in the inventory, selected per host
 - Per-host extra packages list
 - Full system upgrade with autoremove/autoclean
 - Unattended-upgrades lock management
@@ -16,18 +16,9 @@ Installs optional package categories and ad-hoc extras with automatic system upg
 
 ## Variables
 
-**Feature Flags** (all default to `false`):
-
-- `packages_fullupgrade` - Full system upgrade
-- `packages_install_base` - Base packages (curl, wget, git, rsync, gnupg)
-- `packages_install_shell` - Shell tools (ripgrep, fzf, bat, lsd, jq, tree)
-- `packages_install_network` - Network tools (nmap, traceroute, bind9-dnsutils, whois)
-
-**Package Lists** (overridable):
-
-- `packages_base_list` - Essential system tools (9 packages)
-- `packages_shell_list` - Enhanced CLI experience (12 packages)
-- `packages_network_list` - Network diagnostics (6 packages)
+- `packages_fullupgrade` - Full system upgrade (default: `false`)
+- `packages_sets` - Named package lists, `{ name: [pkg, ...] }` (default: `{}`)
+- `packages_install_sets` - Names of the sets this host installs (default: `[]`); a name `packages_sets` does not declare fails the play
 - `packages_extra_list` - Ad-hoc per-host packages (default: `[]`)
 
 **APT Preferences Pins** (`packages_apt_pins`, default: `{}`):
@@ -53,20 +44,21 @@ Pins land before the system upgrade task, so they protect the upgrade and any su
 
 1. Update APT cache
 2. Full system upgrade (if enabled)
-3. Install base packages (if enabled)
-4. Install shell packages (if enabled)
-5. Install network packages (if enabled)
-6. Install extra packages (if list is non-empty)
-7. Clean cache and autoremove
+3. Install the selected sets and the extras in one transaction
+4. Clean cache and autoremove
 
 ## Configuration Examples
 
-### Enable Base + Shell (group_vars)
+### Declare Sets (group_vars) and Select Them (host_vars)
 
 ```yaml
-packages_fullupgrade: true
-packages_install_base: true
-packages_install_shell: true
+packages_sets:
+  base: [curl, git]
+  shell: [ripgrep, fzf]
+```
+
+```yaml
+packages_install_sets: [base, shell]
 ```
 
 ### Ad-Hoc Packages (host_vars)
@@ -99,8 +91,8 @@ None
 
 ## Notes
 
-- All features off by default -- enable via group_vars or host_vars
-- Skips package installation in check mode
-- Package lists can be overridden in host_vars
+- Nothing is installed by default -- declare sets and select them via group_vars or host_vars
+- A role that needs a package on the target installs it itself; sets are for what an operator wants on a host
+- Runs in check mode, so a dry run shows packages that would be installed
 - Full upgrade includes autoremove/autoclean
 - Block/always pattern ensures unattended-upgrades always restarted

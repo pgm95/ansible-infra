@@ -1,6 +1,16 @@
 ---
 # System package installation with apt lock handling
 
+- name: Validate the requested package sets are declared
+  ansible.builtin.assert:
+    that: packages_install_sets | difference(packages_sets.keys() | list) | length == 0
+    fail_msg: >-
+      packages_install_sets names a set that packages_sets does not declare
+      (got: {{ packages_install_sets }}, declared: {{ packages_sets.keys() | list }}).
+      Declare the set in group_vars or host_vars.
+    success_msg: "Package sets: {{ packages_install_sets | join(', ') | default('none', true) }}"
+    quiet: true
+
 - name: Package management with unattended-upgrades handling
   block:
     - name: Disable unattended-upgrades during playbook run
@@ -69,37 +79,14 @@
         upgrade: full
       when: packages_fullupgrade | bool
 
-    - name: Install base packages
+    - name: Install declared packages
+      vars:
+        __packages_wanted: >-
+          {{ (packages_install_sets | map('extract', packages_sets) | flatten + packages_extra_list) | unique }}
       ansible.builtin.apt:
-        name: "{{ packages_base_list }}"
+        name: "{{ __packages_wanted }}"
         state: present
-      when:
-        - packages_install_base | bool
-        - not ansible_check_mode
-
-    - name: Install shell packages
-      ansible.builtin.apt:
-        name: "{{ packages_shell_list }}"
-        state: present
-      when:
-        - packages_install_shell | bool
-        - not ansible_check_mode
-
-    - name: Install network packages
-      ansible.builtin.apt:
-        name: "{{ packages_network_list }}"
-        state: present
-      when:
-        - packages_install_network | bool
-        - not ansible_check_mode
-
-    - name: Install extra packages
-      ansible.builtin.apt:
-        name: "{{ packages_extra_list }}"
-        state: present
-      when:
-        - packages_extra_list | length > 0
-        - not ansible_check_mode
+      when: __packages_wanted | length > 0
 
     - name: Clean cache and unneeded packages after installs
       ansible.builtin.apt:

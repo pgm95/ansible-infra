@@ -9,9 +9,8 @@ argument_specs:
   main:
     short_description: System package installation with apt lock handling
     description:
-      - Installs base system packages
-      - Optional shell enhancement packages
-      - Optional network diagnostic tools
+      - Installs the package sets a host selects from the sets the inventory declares
+      - Installs per-host extra packages
       - Handles unattended-upgrades conflicts
       - Proper apt lock management
 
@@ -25,20 +24,21 @@ argument_specs:
         type: bool
         default: false
 
-      packages_install_base:
-        description: Install base packages (curl, wget, git, etc.)
-        type: bool
-        default: true
+      # ========================================================================
+      # Package Sets
+      # ========================================================================
+      packages_sets:
+        description: >-
+          Named package lists, keyed by set name. Declared in the inventory;
+          the role ships none.
+        type: dict
+        default: {}
 
-      packages_install_shell:
-        description: Install shell enhancement packages (ripgrep, fzf, bat, etc.)
-        type: bool
-        default: false
-
-      packages_install_network:
-        description: Install network diagnostic tools (nmap, traceroute, etc.)
-        type: bool
-        default: false
+      packages_install_sets:
+        description: Names of the sets from packages_sets this host installs
+        type: list
+        elements: str
+        default: []
 
       # ========================================================================
       # Extra Packages (Per-Host Ad-Hoc)
@@ -61,27 +61,3 @@ argument_specs:
           system upgrade task.
         type: dict
         default: {}
-
-      # ========================================================================
-      # Base Packages (Essential System Tools)
-      # ========================================================================
-      packages_base_list:
-        description: Core packages installed when packages_install_base is true
-        type: list
-        elements: str
-
-      # ========================================================================
-      # Shell Enhancement Packages (Developer Tools)
-      # ========================================================================
-      packages_shell_list:
-        description: Shell tools installed when packages_install_shell is true
-        type: list
-        elements: str
-
-      # ========================================================================
-      # Network Diagnostic Packages (Troubleshooting Tools)
-      # ========================================================================
-      packages_network_list:
-        description: Network tools installed when packages_install_network is true
-        type: list
-        elements: str

@@ -4,8 +4,7 @@
 hostname_configure: true
 hostname: "{{ inventory_hostname }}"
 
-packages_install_shell: true
-packages_install_network: true
+packages_install_sets: [base, shell, network]
 packages_extra_list:
   - "cifs-utils"
 

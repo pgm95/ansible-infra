@@ -9,10 +9,15 @@
 # ============================================================================
 # Pre-Configuration Validation
 # ============================================================================
-# Every phase needs the module state, so the preamble carries every phase tag.
+# Every phase needs the module state. The preamble is tagged always so that
+# skipping a phase cannot drop it, and gated on the tags the run was started
+# with so that an unrelated invocation does not drag it in.
 
 - name: ZFS | Validate configuration
-  tags: [zfs_arc, zfs_import, zfs_datasets, zfs_maintenance]
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|zfs(_.+)?)$') | list | length > 0
+    - "'zfs' not in ansible_skip_tags"
   block:
     - name: ZFS | Validate configuration values
       ansible.builtin.assert:

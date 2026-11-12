@@ -17,7 +17,13 @@
       - distribution_release
       - architecture
   # distribution/architecture facts are prerequisites for every subtag below.
-  tags: [docker_install, docker_daemon, docker_gpu]
+  # Tagged always so that skipping a phase cannot drop them, and gated on the
+  # tags the run was started with so that an unrelated invocation does not
+  # drag them in. The same holds for the two tasks tagged this way below.
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|docker(_.+)?)$') | list | length > 0
+    - "'docker' not in ansible_skip_tags"
 
 - name: Validate target OS is supported
   ansible.builtin.assert:
@@ -29,7 +35,10 @@
       This role only supports Debian and Ubuntu. Use a supported distribution
       or install Docker manually.
     success_msg: "Target OS validated: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_release'] }}"
-  tags: [docker_install, docker_daemon, docker_gpu]
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|docker(_.+)?)$') | list | length > 0
+    - "'docker' not in ansible_skip_tags"
 
 # ============================================================================
 # Docker Installation
@@ -48,6 +57,12 @@
           {{ 'amd64' if ansible_facts['architecture'] == 'x86_64'
              else 'arm64' if ansible_facts['architecture'] == 'aarch64'
              else ansible_facts['architecture'] }}
+
+    # deb822_repository runs on the target and needs this module there.
+    - name: Install the repository module dependency
+      ansible.builtin.apt:
+        name: python3-debian
+        state: present
 
     - name: Add Docker repository and GPG key
       ansible.builtin.deb822_repository:
@@ -111,7 +126,10 @@
   ansible.builtin.stat:
     path: /usr/bin/dockerd
   register: __docker_installed
-  tags: [docker_daemon, docker_gpu]
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|docker(_.+)?)$') | list | length > 0
+    - "'docker' not in ansible_skip_tags"
 
 - name: Install AMD container toolkit
   ansible.builtin.include_tasks:

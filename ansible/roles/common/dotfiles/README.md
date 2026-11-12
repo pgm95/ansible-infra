@@ -18,7 +18,7 @@ Deploys dotfiles from a private GitHub repository by cloning locally, syncing to
 - GitHub repository with dotfiles and a `deploy.sh` script
 - GitHub Personal Access Token with repo access
 - Git installed on control machine
-- **rsync** installed on control machine and targets
+- **rsync** installed on the control machine (the role installs it on targets)
 
 ## Role Variables
 
@@ -168,11 +168,7 @@ An empty or unknown `dotfiles_components` always fails, whatever this is set to.
 
 ### "rsync command not found"
 
-Install rsync on both control machine and targets:
-
-```bash
-apt install rsync
-```
+The role installs rsync on the target before syncing, so this comes from the control machine. Install rsync there.
 
 ### "deploy.sh: not found"
 

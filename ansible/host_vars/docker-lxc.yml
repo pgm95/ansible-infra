@@ -12,8 +12,7 @@ users_list:
     create_home: false
 
 # Packages
-packages_install_shell: true
-packages_install_network: true
+packages_install_sets: [base, shell, network]
 packages_fullupgrade: true
 
 # Dotfiles

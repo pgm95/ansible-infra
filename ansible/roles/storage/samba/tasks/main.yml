@@ -6,6 +6,9 @@
 # ============================================================================
 # Pre-Configuration Validation
 # ============================================================================
+# The validation and the unit check below serve every phase. They are tagged
+# always so that skipping a phase cannot drop them, and gated on the tags the
+# run was started with so that an unrelated invocation does not drag them in.
 
 - name: Samba | Validate configuration
   ansible.builtin.assert:
@@ -24,7 +27,10 @@
       S-1-5-21-x-y-z (got: '{{ samba_local_sid }}').
     success_msg: "Validated: {{ samba_shares | length }} share(s), {{ samba_users | length }} user(s)"
     quiet: true
-  tags: [samba_install, samba_users, samba_config, samba_service]
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|samba(_.+)?)$') | list | length > 0
+    - "'samba' not in ansible_skip_tags"
 
 - name: Samba | Verify the system users exist
   ansible.builtin.getent:
@@ -51,8 +57,11 @@
 
 - name: Samba | Record whether the units exist
   ansible.builtin.set_fact:
-    _samba_units_present: "{{ not (ansible_check_mode and __samba_pkg is changed) }}"
-  tags: [samba_install, samba_users, samba_config, samba_service]
+    _samba_units_present: "{{ not (ansible_check_mode and __samba_pkg | default({}) is changed) }}"
+  tags: [always]
+  when:
+    - ansible_run_tags | select('match', '^(all|tagged|samba(_.+)?)$') | list | length > 0
+    - "'samba' not in ansible_skip_tags"
 
 # ============================================================================
 # Identity

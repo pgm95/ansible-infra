@@ -3,6 +3,19 @@
 # smartd Role
 # ============================================================================
 
+- name: Smartd | Validate configuration
+  ansible.builtin.assert:
+    that:
+      - smartd_ata_timeout | int >= 0
+      - smartd_mail_to | length == 0 or smartd_devicescan_options | length > 0
+    fail_msg: >-
+      Invalid smartd configuration. smartd_ata_timeout must not be negative
+      (got: {{ smartd_ata_timeout }}), and smartd_mail_to needs
+      smartd_devicescan_options, because the recipient is written on the
+      managed DEVICESCAN line (got: '{{ smartd_devicescan_options }}').
+    success_msg: "Validated: smartd configuration"
+    quiet: true
+
 - name: Smartd | Install smartmontools
   ansible.builtin.apt:
     name: smartmontools
@@ -39,6 +52,8 @@
     backup: true
   notify: Smartd | Reload systemd
 
+# Only when directives are declared: without them the packaged file stays as
+# it is, including one this role wrote earlier.
 - name: Smartd | Deploy smartd.conf
   ansible.builtin.copy:
     dest: /etc/smartd.conf
@@ -53,6 +68,7 @@
     mode: "0644"
     backup: true
   notify: Smartd | Restart smartd
+  when: smartd_devicescan_options | length > 0
 
 - name: Smartd | Deploy the ATA command timeout rule
   ansible.builtin.copy:
