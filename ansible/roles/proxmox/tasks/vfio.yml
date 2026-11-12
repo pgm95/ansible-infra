@@ -133,6 +133,13 @@
     state: absent
   notify: PVE | Update initramfs
 
+# Rebuild now, not at play end: a failure in any later phase or role would
+# drop the notification, and the rerun would find the files in place and never
+# notify again, leaving the old binding in the initramfs until some later boot.
+# It also puts the reboot marker in place for the checks below.
+- name: PVE | Rebuild the initramfs now
+  ansible.builtin.meta: flush_handlers
+
 # Read-only: which driver holds each declared device right now. Before the
 # reboot that applies a new binding the host driver still owns it, so the
 # result is a warning while a reboot is pending and an assertion otherwise.

@@ -65,15 +65,16 @@
     - name: PVE | Validate configuration values
       ansible.builtin.assert:
         that:
-          - pve_kernel_cmdline | length > 0
+          - pve_kernel_cmdline | select('search', '\\s|^(root|rootflags|rootfstype|boot)=') | list | length == 0
           - pve_vfio_ids | select('match', '^[0-9a-f]{4}:[0-9a-f]{4}$') | list | length == pve_vfio_ids | length
           - pve_vfio_softdeps | length == 0 or pve_vfio_ids | length > 0
           - pve_passthrough_ids | rejectattr('uid', 'defined') | list | length == 0
           - pve_passthrough_ids | rejectattr('gid', 'defined') | list | length == 0
           - pve_bind_sources | rejectattr('path', 'match', '^/') | list | length == 0
         fail_msg: >-
-          Invalid proxmox configuration. Check that pve_kernel_cmdline is
-          not empty, pve_vfio_ids are lowercase vendor:device pairs (got:
+          Invalid proxmox configuration. Check that pve_kernel_cmdline holds
+          single tokens and none that name the root filesystem (got:
+          {{ pve_kernel_cmdline }}), pve_vfio_ids are lowercase vendor:device pairs (got:
           {{ pve_vfio_ids }}), pve_vfio_softdeps come with pve_vfio_ids,
           every pve_passthrough_ids entry
           has uid and gid, and every pve_bind_sources path is absolute.

@@ -26,7 +26,7 @@ pve_repo_ceph_release: "" # (string) Ceph release in the repository URI (ceph-sq
 # Boot
 # ============================================================================
 
-pve_kernel_cmdline: ["quiet"] # (list) GRUB_CMDLINE_LINUX_DEFAULT tokens. Takes effect at the next reboot
+pve_kernel_cmdline: [] # (list) Kernel command line tokens, on GRUB and systemd-boot hosts alike. Empty leaves it unmanaged. Takes effect at the next reboot
 
 # ============================================================================
 # PCI Passthrough

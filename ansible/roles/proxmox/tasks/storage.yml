@@ -1,8 +1,6 @@
 ---
 # Storage definitions are host foundations: guests only consume them. Each
-# entry passes its options under the module argument matching its type. A
-# remote target (nfs, pbs) is defined whether or not it answers right now:
-# PVE marks it inactive until it does.
+# entry passes its options under the module argument matching its type.
 #
 # The module compares its sorted content list with PVE's unsorted string, so it
 # would rewrite every storage on every run. Drift is computed here instead, and
@@ -14,6 +12,40 @@
   register: __pve_storage_live
   changed_when: false
   check_mode: false
+
+# The API never returns a storage password, so the module cannot compare one
+# and a rotated secret would pass unnoticed while the storage stops
+# authenticating. PVE keeps the password of a pbs storage in a root-only file
+# (the password and a newline), which can be read back and compared. A missing
+# file counts as a difference.
+- name: PVE | Read the stored storage passwords
+  ansible.builtin.slurp:
+    src: "/etc/pve/priv/storage/{{ item.name }}.pw"
+  register: __pve_storage_pw
+  failed_when: false
+  no_log: true
+  loop: "{{ pve_storages | selectattr('type', 'equalto', 'pbs') | selectattr('options.password', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: PVE | Find storages whose password differs
+  ansible.builtin.set_fact:
+    __pve_storage_pw_drift: "{{ __pve_storage_pw_drift | default([]) + [item.item.name] }}"
+  no_log: true
+  loop: "{{ __pve_storage_pw.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: >-
+    item.content | default('') | b64decode | regex_replace('\n$', '') != item.item.options.password
+
+# The storage item itself is censored, so a dry run names the change here.
+- name: PVE | Report storage passwords to update (check mode)
+  ansible.builtin.debug:
+    msg: "The password of storage {{ item }} differs from the declared one and would be updated"
+  loop: "{{ __pve_storage_pw_drift | default([]) }}"
+  when:
+    - ansible_check_mode
+    - item in __pve_storage_live.stdout | from_json | map(attribute='storage')
 
 - name: PVE | Compute storage drift
   ansible.builtin.set_fact:
@@ -32,6 +64,7 @@
     or (item.type == 'pbs' and __pve_live.get('username', '') != item.options.username)
     or (item.type == 'pbs' and __pve_live.get('fingerprint', '') | lower != item.options.fingerprint | default('') | lower)
     or (item.type == 'nfs' and __pve_live.get('export', '') != item.options.export)
+    or item.name in __pve_storage_pw_drift | default([])
 
 # PVE fixes some parameters at creation (the server of a remote storage, the
 # datastore and export among them) and refuses to update them, so a storage
@@ -52,6 +85,26 @@
          or (item.type == 'pbs' and __pve_live.get('datastore', '') != item.options.datastore)
          or (item.type == 'nfs' and __pve_live.get('export', '') != item.options.export))
 
+# PVE activates an enabled storage when it is created and rolls the create back
+# when the target does not answer; enabling an existing storage makes no
+# connection. A remote storage that has to be created is therefore created
+# disabled and enabled in a second step, so it can be defined before its server
+# exists (a storage VM on this host) and a recreate cannot lose it. PVE then
+# reports it inactive until the server answers. A run that stops between the
+# two steps leaves it disabled, which the next run sees as drift and corrects.
+- name: PVE | Find remote storages to create
+  ansible.builtin.set_fact:
+    __pve_storage_staged: "{{ __pve_storage_staged | default([]) + [item.name] }}"
+  vars:
+    __pve_live: "{{ __pve_storage_live.stdout | from_json | selectattr('storage', 'equalto', item.name) | first | default({}) }}"
+  loop: "{{ pve_storages }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - item.type in ['nfs', 'pbs']
+    - not item.disable | default(false) | bool
+    - __pve_live | length == 0 or item.name in __pve_storage_recreate | default([])
+
 - name: PVE | Report storages to recreate (check mode)
   ansible.builtin.debug:
     msg: "Storage {{ item }} would be removed and created again (a fixed parameter changed)"
@@ -71,7 +124,7 @@
     name: "{{ item.name }}"
     type: "{{ item.type }}"
     content: "{{ item.content }}"
-    disable: "{{ item.disable | default(false) }}"
+    disable: "{{ item.disable | default(false) | bool or item.name in __pve_storage_staged | default([]) }}"
     state: present
     update: "{{ item.name in __pve_storage_drift | default([]) }}"
     dir_options: "{{ item.options if item.type == 'dir' else omit }}"
@@ -84,3 +137,21 @@
   loop: "{{ pve_storages }}"
   loop_control:
     label: "{{ item.name }}"
+
+# The create above already names the storage in a dry run.
+- name: PVE | Enable remote storages created disabled
+  community.proxmox.proxmox_storage:
+    name: "{{ item.name }}"
+    type: "{{ item.type }}"
+    content: "{{ item.content }}"
+    disable: false
+    state: present
+    update: true
+    nfs_options: "{{ item.options if item.type == 'nfs' else omit }}"
+    pbs_options: "{{ item.options if item.type == 'pbs' else omit }}"
+  delegate_to: localhost
+  no_log: "{{ item.type == 'pbs' }}"
+  loop: "{{ pve_storages | selectattr('name', 'in', __pve_storage_staged | default([])) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode

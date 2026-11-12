@@ -65,7 +65,7 @@ packages_extra_list: [] # (list) Additional packages defined in host_vars
 # pve_repo_enterprise: false         # (boolean) Enable the pve-enterprise repository
 # pve_repo_ceph: false               # (boolean) Enable the Ceph repository
 # pve_repo_ceph_release: ""          # (string) Ceph release in the URI (ceph-squid, ceph-tentacle); empty derives it from the PVE version
-# pve_kernel_cmdline: ["quiet"]      # (list) GRUB_CMDLINE_LINUX_DEFAULT tokens (next reboot)
+# pve_kernel_cmdline: []             # (list) Kernel command line tokens, GRUB or systemd-boot; empty leaves it unmanaged (next reboot)
 # pve_vfio_ids: []                   # (list) vendor:device IDs bound to vfio-pci
 # pve_module_blacklist: []           # (list) Modules never loaded on the host
 # pve_vfio_softdeps: []              # (list) Modules loaded after vfio-pci

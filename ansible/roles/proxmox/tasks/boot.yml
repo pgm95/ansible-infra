@@ -1,33 +1,70 @@
 ---
-# grub-mkconfig sources /etc/default/grub first and then every
-# /etc/default/grub.d/*.cfg, so this drop-in overrides the stock value without
-# editing the distribution file. Never reboots: the new cmdline applies at the
-# next boot the operator schedules.
+# The kernel command line lives in a different place depending on how the
+# installer made the host bootable, which follows from the root filesystem:
 #
-# proxmox-boot-tool hosts (the installer's default on a btrfs or ZFS root) take
-# their cmdline from /etc/kernel/cmdline, so a GRUB drop-in would be silently
-# ignored. This role does not manage that file: the default cmdline leaves such
-# a host alone, and anything else fails rather than pretending to apply.
+#   ext4 or xfs root            plain GRUB, /etc/default/grub and grub.d
+#   ZFS or btrfs root with      GRUB kept on the ESPs by proxmox-boot-tool,
+#   Secure Boot or legacy BIOS  same GRUB files
+#   ZFS or btrfs root, UEFI     systemd-boot kept on the ESPs by
+#   without Secure Boot         proxmox-boot-tool, /etc/kernel/cmdline
+#
+# pve_kernel_cmdline means the same on all of them. An empty list leaves the
+# command line unmanaged. Never reboots: the new command line applies at the
+# next boot the operator schedules.
 
 - name: PVE | Check for a proxmox-boot-tool managed bootloader
   ansible.builtin.stat:
     path: /etc/kernel/proxmox-boot-uuids
   register: __pve_boot_uuids
 
-- name: PVE | Validate the kernel command line can be applied
+# Read-only: the tool mounts each ESP in a private mount namespace and reports
+# what it holds, "uefi" for systemd-boot and "grub" for GRUB.
+- name: PVE | Read the proxmox-boot-tool setup
+  ansible.builtin.command:
+    cmd: proxmox-boot-tool status
+  register: __pve_boot_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
   when: __pve_boot_uuids.stat.exists
+
+- name: PVE | Record the bootloader
+  vars:
+    __pve_esps: "{{ __pve_boot_status.stdout_lines | default([]) | select('search', ' is configured with: ') | list }}"
+    __pve_esps_sdboot: "{{ __pve_esps | select('search', 'with: uefi \\(') | reject('search', 'grub \\(versions') | list }}"
+    __pve_esps_grub: "{{ __pve_esps | select('search', 'with: grub \\(') | list }}"
+  ansible.builtin.set_fact:
+    __pve_boot_loader: >-
+      {{ 'grub' if not __pve_boot_uuids.stat.exists
+         else 'systemd-boot' if __pve_esps | length > 0 and __pve_esps_sdboot | length == __pve_esps | length
+                                and 'booted with uefi' in __pve_boot_status.stdout
+         else 'grub' if __pve_esps | length > 0 and __pve_esps_grub | length == __pve_esps | length
+         else 'unknown' }}
+
+- name: PVE | Validate the bootloader is recognised
   ansible.builtin.assert:
-    that: pve_kernel_cmdline == ['quiet']
+    that: __pve_boot_loader != 'unknown'
     fail_msg: >-
-      This host boots through proxmox-boot-tool, which this role does not
-      manage, so pve_kernel_cmdline would be ignored (got:
-      {{ pve_kernel_cmdline | join(' ') }}). Set it in /etc/kernel/cmdline by
-      hand and restore the default.
-    success_msg: "proxmox-boot-tool host: leaving the kernel command line alone"
+      Cannot tell which bootloader this host uses: the ESPs listed in
+      /etc/kernel/proxmox-boot-uuids are missing, disagree, or do not match the
+      firmware mode (got: {{ __pve_boot_status.stdout_lines | default([]) | join('; ') }}
+      {{ __pve_boot_status.stderr_lines | default([]) | join('; ') }}).
+      Repair the boot setup with proxmox-boot-tool before managing the command line.
+    success_msg: "Bootloader: {{ __pve_boot_loader }}{{ ' through proxmox-boot-tool' if __pve_boot_uuids.stat.exists else '' }}"
     quiet: true
 
+# ============================================================================
+# GRUB
+# ============================================================================
+# grub-mkconfig sources /etc/default/grub first and then every
+# /etc/default/grub.d/*.cfg, so this drop-in overrides the stock value without
+# editing the distribution file, and removing it restores that value. On a
+# proxmox-boot-tool host update-grub refreshes the ESPs by itself.
+
 - name: PVE | Deploy the GRUB kernel command line
-  when: not __pve_boot_uuids.stat.exists
+  when:
+    - __pve_boot_loader == 'grub'
+    - pve_kernel_cmdline | length > 0
   ansible.builtin.copy:
     dest: /etc/default/grub.d/90-ansible.cfg
     content: |
@@ -39,3 +76,117 @@
     mode: "0644"
     backup: true
   notify: PVE | Update grub
+
+- name: PVE | Remove the GRUB kernel command line
+  when:
+    - __pve_boot_loader == 'grub'
+    - pve_kernel_cmdline | length == 0
+  ansible.builtin.file:
+    path: /etc/default/grub.d/90-ansible.cfg
+    state: absent
+  notify: PVE | Update grub
+
+# ============================================================================
+# systemd-boot
+# ============================================================================
+# /etc/kernel/cmdline is one line with no layer underneath: the installer
+# writes it once and proxmox-boot-tool copies it into every loader entry. The
+# tokens that say where the root filesystem is are the installer's and are kept
+# as found; everything after them is the declared list. With an empty list the
+# file is left alone, because what it held before this role is not recoverable
+# (the backup copy next to it is the way back).
+
+- name: PVE | Manage the systemd-boot kernel command line
+  when:
+    - __pve_boot_loader == 'systemd-boot'
+    - pve_kernel_cmdline | length > 0
+  block:
+    - name: PVE | Read the kernel command line file
+      ansible.builtin.slurp:
+        src: /etc/kernel/cmdline
+      register: __pve_cmdline_file
+      failed_when: false
+
+    - name: PVE | Split the installer's root tokens from the rest
+      vars:
+        __pve_cmdline_lines: >-
+          {{ (__pve_cmdline_file.content | default('') | b64decode).splitlines() | map('trim') | select | list }}
+      ansible.builtin.set_fact:
+        __pve_cmdline_root: >-
+          {{ (__pve_cmdline_lines | first | default('')).split()
+             | select('match', '^(root|rootflags|rootfstype|boot)=') | list }}
+
+    - name: PVE | Validate the root filesystem is named
+      ansible.builtin.assert:
+        that: __pve_cmdline_root | select('match', '^root=') | list | length == 1
+        fail_msg: >-
+          /etc/kernel/cmdline is missing or its first line has no single root=
+          token (got: {{ __pve_cmdline_root }}). proxmox-boot-tool refuses such a
+          file and this role does not guess the root filesystem; restore the
+          line the installer wrote.
+        success_msg: "Root tokens kept: {{ __pve_cmdline_root | join(' ') }}"
+        quiet: true
+
+    - name: PVE | Deploy the systemd-boot kernel command line
+      ansible.builtin.copy:
+        dest: /etc/kernel/cmdline
+        content: "{{ (__pve_cmdline_root + pve_kernel_cmdline) | join(' ') }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      notify: PVE | Refresh boot entries
+
+# Regenerate now, not at play end: a failure in any later phase or role would
+# drop the notification, and the rerun would find the file in place and never
+# notify again. It also puts the reboot marker in place for the check below.
+- name: PVE | Regenerate the boot configuration now
+  ansible.builtin.meta: flush_handlers
+
+# ============================================================================
+# Verification
+# ============================================================================
+# Read-only: the command line the running kernel was booted with. Before the
+# reboot that applies a change the old one is still in effect, so a missing
+# token is a warning while a reboot is pending and an assertion otherwise.
+
+- name: PVE | Verify the running kernel command line
+  when: pve_kernel_cmdline | length > 0
+  block:
+    - name: PVE | Read the running kernel command line
+      ansible.builtin.slurp:
+        src: /proc/cmdline
+      register: __pve_cmdline_running
+
+    - name: PVE | Check whether a reboot is pending
+      ansible.builtin.stat:
+        path: /run/reboot-required
+      register: __pve_boot_reboot_required
+
+    - name: PVE | Find declared tokens the running kernel lacks
+      ansible.builtin.set_fact:
+        __pve_cmdline_missing: >-
+          {{ pve_kernel_cmdline | difference((__pve_cmdline_running.content | b64decode).split()) }}
+
+    - name: PVE | Report a kernel command line that applies at the next reboot
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: the running kernel lacks {{ __pve_cmdline_missing | join(' ') }};
+          the command line applies at the next reboot
+      when:
+        - __pve_cmdline_missing | length > 0
+        - ansible_check_mode or __pve_boot_reboot_required.stat.exists
+
+    - name: PVE | Assert the running kernel has the declared command line
+      ansible.builtin.assert:
+        that: __pve_cmdline_missing | length == 0
+        fail_msg: >-
+          The running kernel lacks {{ __pve_cmdline_missing | join(' ') }} and no
+          reboot is pending, so the boot entries do not carry the declared
+          command line. Run {{ 'proxmox-boot-tool refresh' if __pve_boot_loader == 'systemd-boot' else 'update-grub' }}
+          on the host, check the result and reboot.
+        success_msg: "Running kernel has: {{ pve_kernel_cmdline | join(' ') }}"
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - not __pve_boot_reboot_required.stat.exists

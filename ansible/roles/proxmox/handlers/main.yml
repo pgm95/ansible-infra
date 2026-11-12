@@ -8,6 +8,14 @@
   changed_when: true
   notify: PVE | Mark reboot required
 
+# systemd-boot hosts: writes /etc/kernel/cmdline into every loader entry on the
+# ESPs. update-initramfs needs no counterpart, its own hook syncs the ESPs.
+- name: PVE | Refresh boot entries
+  ansible.builtin.command: proxmox-boot-tool refresh
+  when: not ansible_check_mode
+  changed_when: true
+  notify: PVE | Mark reboot required
+
 - name: PVE | Update initramfs
   ansible.builtin.command: update-initramfs -u -k all
   when: not ansible_check_mode

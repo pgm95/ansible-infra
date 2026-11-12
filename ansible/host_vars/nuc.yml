@@ -16,6 +16,9 @@ users_list:
     group: pggm95
     gid: 1000
 
+## Boot
+pve_kernel_cmdline: ["quiet"]
+
 ## Unprivileged LXC identity
 pve_passthrough_ids:
   - { uid: 1000, gid: 1000 }

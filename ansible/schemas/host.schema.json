@@ -311,8 +311,7 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
-      "description": "GRUB_CMDLINE_LINUX_DEFAULT tokens (applied at the next reboot)"
+      "description": "Kernel command line tokens on GRUB and systemd-boot hosts; empty leaves it unmanaged (applied at the next reboot)"
     },
     "pve_vfio_ids": {
       "type": "array",

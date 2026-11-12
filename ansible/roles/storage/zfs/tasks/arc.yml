@@ -24,6 +24,12 @@
     backup: true
   notify: ZFS | Update initramfs
 
+# Rebuild now, not at play end: a failure in a later role would drop the
+# notification, and the rerun would find the file in place and never notify
+# again, so the next boot would come up on the old limits.
+- name: ZFS | Rebuild the initramfs now
+  ansible.builtin.meta: flush_handlers
+
 - name: ZFS | Apply the ARC limits to the running module
   when: zfs_arc_max_gib | int > 0
   vars:

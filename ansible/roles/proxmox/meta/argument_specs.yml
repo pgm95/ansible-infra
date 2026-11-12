@@ -21,8 +21,8 @@ argument_specs:
       - Guests, and the mappings and backup jobs that reference them, are
         owned by terraform/pve-guests
       - Requires Debian 13 with pve-manager. The kernel command line is
-        managed on GRUB hosts only; proxmox-boot-tool hosts must keep the
-        default
+        managed on GRUB and on systemd-boot hosts, whichever the installer
+        set up
 
     options:
       # ========================================================================
@@ -57,12 +57,16 @@ argument_specs:
       # ========================================================================
       pve_kernel_cmdline:
         description: |
-          GRUB_CMDLINE_LINUX_DEFAULT tokens, written to a grub.d drop-in that
-          sorts after the stock file. Takes effect at the next reboot. Fails
-          on a proxmox-boot-tool host unless left at the default.
+          Kernel command line tokens. On a GRUB host they become
+          GRUB_CMDLINE_LINUX_DEFAULT in a grub.d drop-in that sorts after the
+          stock file; on a systemd-boot host they follow the installer's root
+          tokens in /etc/kernel/cmdline. Root filesystem tokens (root=,
+          rootflags=, rootfstype=, boot=) are not accepted. Empty leaves the
+          command line unmanaged: the drop-in is removed, /etc/kernel/cmdline
+          is left as found. Takes effect at the next reboot.
         type: list
         elements: str
-        default: [quiet]
+        default: []
 
       # ========================================================================
       # PCI Passthrough

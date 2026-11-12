@@ -81,7 +81,7 @@ argument_specs:
         type: str
         default: backup
       pbs_users:
-        description: pbs-realm users (password applied at creation)
+        description: pbs-realm users. The password is applied at creation and again when it changes (tracked by a hash in the comment)
         type: list
         elements: dict
         default: []
