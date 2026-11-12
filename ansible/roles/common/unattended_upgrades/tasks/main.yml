@@ -1,0 +1,146 @@
+---
+# ============================================================================
+# Unattended Upgrades Role
+# ============================================================================
+# apt owns the schedule: apt-daily.timer refreshes the package lists and
+# apt-daily-upgrade.timer runs the upgrade step, both through
+# apt.systemd.daily, and both do nothing until APT::Periodic says so.
+# unattended-upgrades is the policy that step applies. Its own service unit is
+# only a shutdown helper and is not managed here.
+
+- name: Unattended Upgrades | Skip when unmanaged
+  when: unattended_upgrades_mode == 'unmanaged'
+  ansible.builtin.debug:
+    msg: "unattended_upgrades_mode is unmanaged, leaving the host as it is"
+    verbosity: 1
+
+- name: Unattended Upgrades | Validate configuration
+  ansible.builtin.assert:
+    that:
+      - unattended_upgrades_mode in ['unmanaged', 'enabled', 'disabled']
+      - >-
+        (unattended_upgrades_origins + unattended_upgrades_origins_extra + unattended_upgrades_package_blacklist)
+        | select('search', '["\n;]') | list | length == 0
+      - unattended_upgrades_periodic.keys() | reject('match', '^[A-Za-z][A-Za-z-]*$') | list | length == 0
+      - unattended_upgrades_options.keys() | reject('match', '^[A-Za-z][A-Za-z-]*$') | list | length == 0
+      - unattended_upgrades_options.values() | map('string') | select('search', '["\n]') | list | length == 0
+    fail_msg: >-
+      Invalid unattended_upgrades configuration. The mode is one of unmanaged,
+      enabled, disabled (got: '{{ unattended_upgrades_mode }}'); origins and
+      blacklist entries carry no double quote, semicolon or line break; the
+      keys of unattended_upgrades_periodic and unattended_upgrades_options are
+      bare apt option names such as Automatic-Reboot (got:
+      {{ (unattended_upgrades_periodic.keys() | list) + (unattended_upgrades_options.keys() | list) }}).
+    success_msg: "Validated: unattended upgrades {{ unattended_upgrades_mode }}"
+    quiet: true
+
+- name: Unattended Upgrades | Manage unattended upgrades
+  when: unattended_upgrades_mode != 'unmanaged'
+  block:
+    - name: Unattended Upgrades | Install unattended-upgrades
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+      when: unattended_upgrades_mode == 'enabled'
+
+    # The mode decides the two switches; anything declared on top is merged
+    # over them. A key set to null is left out, and booleans become the
+    # lower-case words apt expects.
+    - name: Unattended Upgrades | Compute the settings to write
+      vars:
+        __uu_switches: >-
+          {{ {'Update-Package-Lists': 1, 'Unattended-Upgrade': 1}
+             if unattended_upgrades_mode == 'enabled' else {'Unattended-Upgrade': 0} }}
+        __uu_periodic: >-
+          {{ __uu_switches | combine(unattended_upgrades_periodic) | dict2items | rejectattr('value', 'none') | items2dict }}
+        __uu_options: "{{ unattended_upgrades_options | dict2items | rejectattr('value', 'none') | items2dict }}"
+      ansible.builtin.set_fact:
+        _unattended_upgrades_periodic: "{{ dict(__uu_periodic.keys() | zip(__uu_periodic.values() | map('string'))) }}"
+        _unattended_upgrades_options: >-
+          {{ dict(__uu_options.keys()
+                  | zip(__uu_options.values() | map('string')
+                        | map('regex_replace', '^True$', 'true') | map('regex_replace', '^False$', 'false'))) }}
+
+    # No backup: the file is rendered whole from the inventory, and a
+    # timestamped copy would sit in a directory apt reads.
+    - name: Unattended Upgrades | Deploy the local apt configuration
+      ansible.builtin.template:
+        src: unattended_upgrades_local.conf.j2
+        dest: /etc/apt/apt.conf.d/52unattended-upgrades-local
+        owner: root
+        group: root
+        mode: "0644"
+        validate: "apt-config -c %s dump"
+
+    - name: Unattended Upgrades | Keep apt's periodic timers running
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [apt-daily.timer, apt-daily-upgrade.timer]
+      when: unattended_upgrades_mode == 'enabled'
+
+    # Read-only: what apt will actually apply, after every file in apt.conf.d
+    # has had its say. A file that sorts later, or a list that was not
+    # cleared, shows here and nowhere else.
+    - name: Unattended Upgrades | Verify the effective configuration
+      when: not ansible_check_mode
+      vars:
+        __uu_dump: "{{ __uu_effective.stdout_lines | default([]) }}"
+        __uu_origins_have: >-
+          {{ __uu_dump | select('match', '^Unattended-Upgrade::Origins-Pattern:: ')
+             | map('regex_replace', '^[^"]*"(.*)";$', '\1') | list }}
+        __uu_allowed_have: "{{ __uu_dump | select('match', '^Unattended-Upgrade::Allowed-Origins:: ') | list }}"
+        __uu_blacklist_have: >-
+          {{ __uu_dump | select('match', '^Unattended-Upgrade::Package-Blacklist:: ')
+             | map('regex_replace', '^[^"]*"(.*)";$', '\1') | list }}
+        __uu_origins_want: "{{ unattended_upgrades_origins + unattended_upgrades_origins_extra }}"
+      block:
+        - name: Unattended Upgrades | Read the effective apt configuration
+          ansible.builtin.command: apt-config dump
+          register: __uu_effective
+          changed_when: false
+
+        - name: Unattended Upgrades | Assert the periodic settings are in effect
+          ansible.builtin.assert:
+            that: ('APT::Periodic::' ~ item.key ~ ' "' ~ item.value ~ '";') in __uu_dump
+            fail_msg: >-
+              APT::Periodic::{{ item.key }} is not "{{ item.value }}" in the effective
+              apt configuration (got: {{ __uu_dump | select('match', '^APT::Periodic::' ~ item.key ~ ' ') | list }}).
+              A file in /etc/apt/apt.conf.d that sorts after 52unattended-upgrades-local overrides it.
+            quiet: true
+          loop: "{{ _unattended_upgrades_periodic | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+
+        - name: Unattended Upgrades | Assert the declared options are in effect
+          ansible.builtin.assert:
+            that: ('Unattended-Upgrade::' ~ item.key ~ ' "' ~ item.value ~ '";') in __uu_dump
+            fail_msg: >-
+              Unattended-Upgrade::{{ item.key }} is not "{{ item.value }}" in the effective
+              apt configuration (got: {{ __uu_dump | select('match', '^Unattended-Upgrade::' ~ item.key ~ ' ') | list }}).
+              A file in /etc/apt/apt.conf.d that sorts after 52unattended-upgrades-local overrides it.
+            quiet: true
+          loop: "{{ _unattended_upgrades_options | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+          when: unattended_upgrades_mode == 'enabled'
+
+        - name: Unattended Upgrades | Assert the origins and the blacklist are in effect
+          ansible.builtin.assert:
+            that:
+              - unattended_upgrades_origins | length == 0 or __uu_origins_have | sort == __uu_origins_want | sort
+              - unattended_upgrades_origins | length == 0 or __uu_allowed_have | length == 0
+              - __uu_origins_want | difference(__uu_origins_have) | length == 0
+              - unattended_upgrades_package_blacklist | difference(__uu_blacklist_have) | length == 0
+            fail_msg: >-
+              The effective origins or blacklist differ from the declaration. Origins
+              in effect: {{ __uu_origins_have }}, Allowed-Origins in effect:
+              {{ __uu_allowed_have | length }} entries, declared: {{ __uu_origins_want }};
+              blacklist in effect: {{ __uu_blacklist_have }}, declared:
+              {{ unattended_upgrades_package_blacklist }}.
+            success_msg: >-
+              Unattended upgrades from {{ __uu_origins_have | length + __uu_allowed_have | length }}
+              origin pattern(s), {{ __uu_blacklist_have | length }} blacklisted
+            quiet: true
+          when: unattended_upgrades_mode == 'enabled'

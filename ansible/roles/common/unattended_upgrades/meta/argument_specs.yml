@@ -1,0 +1,62 @@
+---
+argument_specs:
+  main:
+    short_description: Unattended upgrades through apt's periodic timers
+    description:
+      - Installs unattended-upgrades and switches apt's periodic upgrade on, or switches it off
+      - Writes one local apt configuration file that sorts after the packaged ones; those are never edited
+      - Ships no policy. Origins, blacklist, reboot and mail are whatever the inventory declares
+      - Reads the effective apt configuration back and fails when it differs from the declaration
+      - Leaves the host untouched while the mode is unmanaged
+
+    options:
+      unattended_upgrades_mode:
+        description: |
+          unmanaged leaves the host as its image shipped it. enabled installs
+          the package, turns on the daily list refresh and the unattended
+          upgrade, and keeps apt's two timers running. disabled turns the
+          unattended upgrade off without removing anything.
+        type: str
+        choices: [unmanaged, enabled, disabled]
+        default: unmanaged
+
+      unattended_upgrades_origins:
+        description: |
+          Origins-Pattern entries that replace the distribution's own list
+          (both Origins-Pattern and Allowed-Origins are cleared first). The
+          macros ${distro_id} and ${distro_codename} keep an entry portable
+          across distributions. Empty keeps the distribution's list.
+        type: list
+        elements: str
+        default: []
+
+      unattended_upgrades_origins_extra:
+        description: |
+          Origins-Pattern entries allowed in addition to the list in effect,
+          for example a third-party repository.
+        type: list
+        elements: str
+        default: []
+
+      unattended_upgrades_package_blacklist:
+        description: Python regular expressions matching packages that are never upgraded unattended
+        type: list
+        elements: str
+        default: []
+
+      unattended_upgrades_periodic:
+        description: |
+          APT::Periodic keys and values on top of the two the mode sets
+          (Update-Package-Lists and Unattended-Upgrade), for example
+          AutocleanInterval. Values are intervals in days.
+        type: dict
+        default: {}
+
+      unattended_upgrades_options:
+        description: |
+          Unattended-Upgrade keys and scalar values, for example
+          Automatic-Reboot, Automatic-Reboot-Time, Mail, MailReport or
+          Remove-Unused-Dependencies. A key that is not listed keeps the
+          default of the package.
+        type: dict
+        default: {}

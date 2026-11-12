@@ -36,6 +36,9 @@
       tags: [ssh]
     - role: common/packages
       tags: [packages]
+    - role: common/unattended_upgrades
+      tags: [unattended_upgrades]
+      when: unattended_upgrades_mode != 'unmanaged'
     - role: common/timezone
       tags: [timezone]
     - role: network/dns

@@ -8,6 +8,14 @@ ansible_python_interpreter: /usr/bin/python3
 ## Host Scoping
 # env_scope: ""                      # (string) prod/dev. empty = all environments
 
+## Role: common/unattended_upgrades
+# unattended_upgrades_mode: unmanaged        # (string) unmanaged | enabled | disabled; unmanaged leaves the host as its image shipped it
+# unattended_upgrades_origins: []            # (list) Origins-Pattern entries replacing the distribution's list (empty keeps it)
+# unattended_upgrades_origins_extra: []      # (list) Origins-Pattern entries allowed in addition
+# unattended_upgrades_package_blacklist: []  # (list) Regular expressions of packages never upgraded unattended
+# unattended_upgrades_periodic: {}           # (dict) APT::Periodic keys on top of what the mode sets
+# unattended_upgrades_options: {}            # (dict) Unattended-Upgrade keys (Automatic-Reboot, Mail, ...); unlisted keep their default
+
 ## Role: common/timezone
 system_timezone: UTC                 # (string) IANA timezone name (e.g. UTC, America/New_York)
                                      #   Empty string leaves the timezone unmanaged
@@ -54,6 +62,7 @@ ssh_permit_empty_passwords: false  # (boolean) Allow empty passwords
 
 ## Role: common/packages
 packages_fullupgrade: false # (boolean) Perform full system upgrade
+# packages_lock_timeout: 60 # (integer) Seconds an apt task waits for the package lock
 # Named package lists; a host picks sets by name in packages_install_sets.
 packages_sets:
   base:

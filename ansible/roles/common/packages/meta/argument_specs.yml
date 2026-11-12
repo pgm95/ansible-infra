@@ -7,12 +7,11 @@
 
 argument_specs:
   main:
-    short_description: System package installation with apt lock handling
+    short_description: System package installation
     description:
       - Installs the package sets a host selects from the sets the inventory declares
       - Installs per-host extra packages
-      - Handles unattended-upgrades conflicts
-      - Proper apt lock management
+      - Ends an unattended upgrade in progress and waits for the package lock
 
 
     options:
@@ -23,6 +22,13 @@ argument_specs:
         description: Perform full system upgrade (apt upgrade full)
         type: bool
         default: false
+
+      packages_lock_timeout:
+        description: >-
+          Seconds each apt task waits to acquire the package lock, for example
+          while a list refresh or an unattended upgrade holds it.
+        type: int
+        default: 60
 
       # ========================================================================
       # Package Sets

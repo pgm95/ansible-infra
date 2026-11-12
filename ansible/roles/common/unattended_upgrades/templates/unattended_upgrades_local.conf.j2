@@ -1,0 +1,36 @@
+// Managed by Ansible - common/unattended_upgrades role
+// Read after 20auto-upgrades and 50unattended-upgrades: values set here win
+
+{% for key, value in _unattended_upgrades_periodic.items() %}
+APT::Periodic::{{ key }} "{{ value }}";
+{% endfor %}
+{% if unattended_upgrades_mode == 'enabled' %}
+{% if unattended_upgrades_origins | length > 0 %}
+
+// The distribution's lists are cleared first; otherwise these entries would be allowed in addition to them.
+#clear Unattended-Upgrade::Origins-Pattern;
+#clear Unattended-Upgrade::Allowed-Origins;
+{% endif %}
+{% if (unattended_upgrades_origins + unattended_upgrades_origins_extra) | length > 0 %}
+
+Unattended-Upgrade::Origins-Pattern {
+{% for origin in unattended_upgrades_origins + unattended_upgrades_origins_extra %}
+    "{{ origin }}";
+{% endfor %}
+};
+{% endif %}
+{% if unattended_upgrades_package_blacklist | length > 0 %}
+
+Unattended-Upgrade::Package-Blacklist {
+{% for package in unattended_upgrades_package_blacklist %}
+    "{{ package }}";
+{% endfor %}
+};
+{% endif %}
+{% if _unattended_upgrades_options | length > 0 %}
+
+{% for key, value in _unattended_upgrades_options.items() %}
+Unattended-Upgrade::{{ key }} "{{ value }}";
+{% endfor %}
+{% endif %}
+{% endif %}

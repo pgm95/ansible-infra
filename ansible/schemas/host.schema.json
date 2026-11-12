@@ -166,6 +166,11 @@
       "type": "boolean",
       "description": "Perform full system upgrade"
     },
+    "packages_lock_timeout": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Seconds an apt task waits for the package lock"
+    },
     "packages_sets": {
       "type": "object",
       "additionalProperties": {
@@ -189,6 +194,66 @@
         "type": "string"
       },
       "description": "Additional per-host packages to install"
+    },
+    "unattended_upgrades_mode": {
+      "type": "string",
+      "enum": [
+        "unmanaged",
+        "enabled",
+        "disabled"
+      ],
+      "description": "Whether the host installs upgrades by itself; unmanaged leaves it as its image shipped it"
+    },
+    "unattended_upgrades_origins": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Origins-Pattern entries replacing the distribution's list (empty keeps it)"
+    },
+    "unattended_upgrades_origins_extra": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Origins-Pattern entries allowed in addition"
+    },
+    "unattended_upgrades_package_blacklist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Regular expressions of packages never upgraded unattended"
+    },
+    "unattended_upgrades_periodic": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z-]*$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "boolean",
+          "null"
+        ]
+      },
+      "description": "APT::Periodic keys on top of what the mode sets"
+    },
+    "unattended_upgrades_options": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z-]*$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "boolean",
+          "null"
+        ]
+      },
+      "description": "Unattended-Upgrade keys and values; unlisted keys keep their default"
     },
     "firmware_enabled": {
       "type": "boolean",

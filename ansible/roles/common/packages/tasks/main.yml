@@ -1,5 +1,10 @@
 ---
-# System package installation with apt lock handling
+# System package installation.
+#
+# apt and dpkg lock with kernel file locks on files that exist permanently, so
+# the lock cannot be observed from outside by looking at the files. The apt
+# module waits for it itself (lock_timeout), which is what keeps a deploy from
+# failing when a list refresh or an unattended run holds the lock.
 
 - name: Validate the requested package sets are declared
   ansible.builtin.assert:
@@ -11,51 +16,23 @@
     success_msg: "Package sets: {{ packages_install_sets | join(', ') | default('none', true) }}"
     quiet: true
 
-- name: Package management with unattended-upgrades handling
+- name: Package management
   block:
-    - name: Disable unattended-upgrades during playbook run
+    # The unit is the shutdown helper of unattended-upgrades: stopping it ends
+    # an unattended run that is in progress, after the package it is on. It
+    # does not keep a new run from starting; lock_timeout covers that. Absent
+    # on hosts without the package, hence no failure.
+    - name: End an unattended upgrade in progress
       ansible.builtin.systemd:
         name: unattended-upgrades
         state: stopped
       failed_when: false
       changed_when: false
 
-    - name: Wait for dpkg lock-frontend to be available
-      ansible.builtin.wait_for:
-        path: /var/lib/dpkg/lock-frontend
-        state: absent
-        timeout: 10
-      failed_when: false
-      register: __dpkg_frontend_lock
-
-    - name: Wait for apt lists lock to be available
-      ansible.builtin.wait_for:
-        path: /var/lib/apt/lists/lock
-        state: absent
-        timeout: 10
-      failed_when: false
-      register: __apt_lists_lock
-
-    - name: Wait for apt archives lock to be available
-      ansible.builtin.wait_for:
-        path: /var/cache/apt/archives/lock
-        state: absent
-        timeout: 10
-      failed_when: false
-      register: __apt_archives_lock
-
-    - name: Verify all package management locks released
-      ansible.builtin.assert:
-        that:
-          - __dpkg_frontend_lock is succeeded
-          - __apt_lists_lock is succeeded
-          - __apt_archives_lock is succeeded
-        fail_msg: "Package management locks still held after 60 seconds. Manual intervention required."
-        success_msg: "All package management locks released successfully"
-
     - name: Update package cache before installs
       ansible.builtin.apt:
         update_cache: true
+        lock_timeout: "{{ packages_lock_timeout }}"
       changed_when: false
 
     - name: Write apt preferences pins
@@ -77,6 +54,7 @@
     - name: Upgrade system
       ansible.builtin.apt:
         upgrade: full
+        lock_timeout: "{{ packages_lock_timeout }}"
       when: packages_fullupgrade | bool
 
     - name: Install declared packages
@@ -86,16 +64,18 @@
       ansible.builtin.apt:
         name: "{{ __packages_wanted }}"
         state: present
+        lock_timeout: "{{ packages_lock_timeout }}"
       when: __packages_wanted | length > 0
 
     - name: Clean cache and unneeded packages after installs
       ansible.builtin.apt:
         autoremove: true
         autoclean: true
+        lock_timeout: "{{ packages_lock_timeout }}"
       when: packages_fullupgrade | bool
 
   always:
-    - name: Re-enable unattended-upgrades
+    - name: Start the unattended-upgrades shutdown helper again
       ansible.builtin.systemd:
         name: unattended-upgrades
         state: started

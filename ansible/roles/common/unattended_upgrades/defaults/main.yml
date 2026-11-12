@@ -1,0 +1,20 @@
+---
+# ============================================================================
+# Unattended Upgrades Role - User-Configurable Variables
+# ============================================================================
+# Purpose: decide whether a host installs upgrades by itself, and which ones.
+# The schedule is apt's own (apt-daily.timer refreshes the lists,
+# apt-daily-upgrade.timer installs); this role only switches it on or off and
+# declares the policy. Everything is written to one local file that sorts
+# after the packaged ones, which are never edited.
+#
+# Nothing here carries a preference: unless a host declares a mode it stays as
+# its image shipped it, and an enabled host that declares nothing else follows
+# the distribution's own origins with no reboot and no mail.
+
+unattended_upgrades_mode: unmanaged # (string) unmanaged | enabled | disabled. unmanaged leaves the host as it is
+unattended_upgrades_origins: [] # (list) Origins-Pattern entries that replace the distribution's list. Empty keeps that list
+unattended_upgrades_origins_extra: [] # (list) Origins-Pattern entries allowed in addition (e.g. a third-party repository)
+unattended_upgrades_package_blacklist: [] # (list) Python regular expressions of packages never upgraded unattended
+unattended_upgrades_periodic: {} # (dict) APT::Periodic keys and values on top of what the mode sets (e.g. AutocleanInterval: 7)
+unattended_upgrades_options: {} # (dict) Unattended-Upgrade keys and values (Automatic-Reboot, Mail etc). Unlisted keys keep their default

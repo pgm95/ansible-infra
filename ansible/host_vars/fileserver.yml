@@ -4,10 +4,15 @@
 # Storage VM: owns the sata pool (JMB585 passed through in prod, a virtual disk on the dev twin)
 # Stateless: everything here plus the secrets rebuilds it; the pool carries the data, the PBS datastore and the NFS client-recovery DB.
 
-packages_fullupgrade: true # the pbs role holds the kernel, ZFS and PBS packages; everything else follows the repositories
 
 system_timezone: America/Chicago # Same zone as the hypervisor
+
+unattended_upgrades_mode: enabled
+unattended_upgrades_options:
+  Automatic-Reboot: false
+
 packages_install_sets: [base, shell, network]
+packages_fullupgrade: true # the pbs role holds the kernel, ZFS and PBS packages; everything else follows the repositories
 
 net_dns_configure: true
 net_dns_mode: dhcp
