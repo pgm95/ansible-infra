@@ -1423,7 +1423,7 @@
     },
     "smartd_mail_to": {
       "type": "string",
-      "description": "smartd alert recipient (empty = journal only)"
+      "description": "smartd alert recipient, installs bsd-mailx (empty = journal only)"
     },
     "smartd_ata_timeout": {
       "type": "integer",

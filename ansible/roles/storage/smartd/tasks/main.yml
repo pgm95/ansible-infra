@@ -22,6 +22,14 @@
     state: present
   register: __smartd_pkg
 
+# smartd hands a warning to the packaged runner, whose mail script calls
+# /usr/bin/mail and fails without it; the only trace would be a syslog line.
+- name: Smartd | Install the mail command the warning script calls
+  ansible.builtin.apt:
+    name: bsd-mailx
+    state: present
+  when: smartd_mail_to | length > 0
+
 - name: Smartd | Record whether the unit exists
   ansible.builtin.set_fact:
     _smartd_unit_present: "{{ not (ansible_check_mode and __smartd_pkg is changed) }}"
@@ -76,8 +84,8 @@
     content: |
       # Managed by Ansible - storage/smartd role
       # Sorts after 60-persistent-storage.rules, which is what sets ID_BUS.
-      # Consumer-class SATA disks without SCT ERC can spend minutes on a bad
-      # sector; the 30 s default would reset the link and fault the vdev.
+      # A disk without SCT ERC cannot be told how long to spend on a bad sector;
+      # at the 30 s default a long recovery ends in a link reset.
       ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd*[!0-9]", ENV{ID_BUS}=="ata", ATTR{device/timeout}="{{ smartd_ata_timeout }}"
     owner: root
     group: root

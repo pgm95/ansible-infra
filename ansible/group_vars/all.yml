@@ -254,7 +254,7 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 ## Role: storage/smartd
 # smartd_enabled: false              # (boolean) SMART monitoring of locally owned disks
 # smartd_devicescan_options: ""      # (string) DEVICESCAN directives; empty leaves the packaged smartd.conf alone
-# smartd_mail_to: ""                 # (string) Alert recipient; empty keeps alerts in the journal
+# smartd_mail_to: ""                 # (string) Alert recipient (installs bsd-mailx); empty keeps alerts in the journal
 # smartd_ata_timeout: 0              # (integer) SCSI command timeout for ATA disks (0 = kernel default)
 
 ## Role: storage/nfs

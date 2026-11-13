@@ -164,15 +164,19 @@ zfs_datasets:
     group: backup
     mode: "0755"
 
-## SMART self-tests for the passed-through disks
+## SMART monitoring of the passed-through disks
 smartd_enabled: true
-# All attributes, offline data collection, attribute autosave, temperature
-# warnings at 45 and 50 degrees, a short self-test daily at 02:00 and a long
-# one on Saturdays at 03:00.
-smartd_devicescan_options: "-d removable -n standby,15,q -a -o on -S on -W 4,45,50 -s (S/../.././02|L/../../6/03)"
-# The pool's disks have no SCT ERC and can spend minutes on a bad sector; at
-# the kernel's 30 s the link is reset and ZFS faults the vdev.
+# Only what these disks answer.
+# They have the extended error log but neither the summary error log nor attributes 197 and 198,
+# so -l xerror replaces -l error and the pending-sector checks are off; -R 5! warns on a reallocation instead.
+# A failed self-test is logged but not mailed: the disks keep only the extended self-test log, which smartd does not read.
+# Temperature: a log line at 50 degrees, a warning at 55 (rated maximum 60).
+# Self-tests: short daily at 02:00; long (about 22 h) monthly from the 15th at 03:00, one disk per day, two weeks away from the scrub on the 1st.
+smartd_devicescan_options: "-H -f -t -l xerror -l selfteststs -C 0 -U 0 -R 5! -S on -W 0,50,55 -s (S/../.././02|L/../15/./03:024)"
+# The disks have no SCT ERC, so the time they spend on a bad sector cannot be capped;
+# at the kernel's 30 s a long recovery ends in a link reset, and the pool has single parity. Stays below the 300 s ZFS deadman.
 smartd_ata_timeout: 180
+smartd_mail_to: root # forwarded to the PBS notification system like ZED's mail
 
 ## NFSv4.2 server reachable from the storage bridge alone
 nfs_server_enabled: true

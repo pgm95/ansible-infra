@@ -20,7 +20,7 @@ argument_specs:
         type: str
         default: ""
       smartd_mail_to:
-        description: Alert recipient; empty keeps alerts in the journal
+        description: Alert recipient, which also installs the mail command the warning script calls; empty keeps alerts in the journal
         type: str
         default: ""
       smartd_ata_timeout:
