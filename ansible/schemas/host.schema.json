@@ -738,7 +738,7 @@
     },
     "haproxy_branch": {
       "type": "string",
-      "description": "HAProxy LTS branch tracked from the vendor repository"
+      "description": "Vendor branch tracked from haproxy.debian.net (empty = distribution package)"
     },
     "haproxy_apt_uri": {
       "type": "string",
@@ -748,82 +748,99 @@
       "type": "string",
       "description": "Signing key for the HAProxy vendor repository"
     },
-    "haproxy_frontend_address": {
+    "haproxy_maxconn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Global connection limit (0 = HAProxy default)"
+    },
+    "haproxy_chroot": {
       "type": "string",
-      "description": "Public address the relay binds"
+      "description": "chroot of the workers: a prepared directory or auto (empty = none)"
+    },
+    "haproxy_timeouts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Timeout name to value for the defaults section (connect, client, server, tunnel, ...)"
+    },
+    "haproxy_wait_for_units": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "systemd units haproxy.service is ordered after (e.g. wg-quick@wg0.service)"
+    },
+    "haproxy_frontend_interface": {
+      "type": "string",
+      "description": "Interface the public frontend is bound to"
     },
     "haproxy_frontend_port": {
-      "type": [
-        "integer",
-        "string"
-      ],
-      "description": "Public port the relay binds"
-    },
-    "haproxy_backend_address": {
-      "type": "string",
-      "description": "Backend host reached over the tunnel"
-    },
-    "haproxy_backend_port": {
-      "type": [
-        "integer",
-        "string"
-      ],
-      "description": "Backend port"
-    },
-    "haproxy_backend_name": {
-      "type": "string",
-      "description": "Server label shown in logs and metrics"
-    },
-    "haproxy_check_interval": {
-      "type": "string",
-      "description": "Active TCP health check interval"
-    },
-    "haproxy_check_fall": {
       "type": "integer",
-      "description": "Failed checks before the backend is marked down"
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "Port the public frontend listens on"
     },
-    "haproxy_check_rise": {
+    "haproxy_backend_servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "port"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Server name, shown in logs and metrics"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "address": {
+            "type": "string",
+            "description": "Address of the server"
+          },
+          "follow_wg_interface": {
+            "type": "string",
+            "description": "WireGuard interface whose peer endpoint becomes the address at runtime"
+          },
+          "backup": {
+            "type": "boolean",
+            "description": "Used only while every other server is down"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "address"
+            ]
+          },
+          {
+            "required": [
+              "follow_wg_interface"
+            ]
+          }
+        ]
+      },
+      "description": "Servers of the relay backend"
+    },
+    "haproxy_server_options": {
+      "type": "string",
+      "description": "Options applied to every server (default-server)"
+    },
+    "haproxy_metrics_port": {
       "type": "integer",
-      "description": "Successful checks before the backend is marked up"
-    },
-    "haproxy_timeout_connect": {
-      "type": "string",
-      "description": "Connect timeout"
-    },
-    "haproxy_timeout_client": {
-      "type": "string",
-      "description": "Client inactivity timeout"
-    },
-    "haproxy_timeout_server": {
-      "type": "string",
-      "description": "Server inactivity timeout"
-    },
-    "haproxy_timeout_tunnel": {
-      "type": "string",
-      "description": "Timeout governing an established relayed connection"
-    },
-    "haproxy_metrics_enabled": {
-      "type": "boolean",
-      "description": "Expose the built-in Prometheus exporter"
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "Exporter and health endpoint port (0 = none)"
     },
     "haproxy_metrics_address": {
       "type": "string",
-      "description": "Tunnel address the exporter binds; never public"
-    },
-    "haproxy_metrics_port": {
-      "type": [
-        "integer",
-        "string"
-      ],
-      "description": "Exporter port"
-    },
-    "haproxy_nonlocal_bind": {
-      "type": "boolean",
-      "description": "Allow binding addresses that do not exist yet"
-    },
-    "haproxy_maxconn": {
-      "type": "integer",
-      "description": "Global connection limit"
+      "description": "Address the exporter binds next to loopback; the tunnel address, never a public one"
     },
     "wg_enabled": {
       "type": "boolean",

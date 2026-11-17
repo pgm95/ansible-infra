@@ -35,16 +35,31 @@ firewall_enabled: true
 firewall_trusted_interfaces:
   - "{{ wg_interface }}"
 firewall_allow_tcp:
-  - 443 # HAProxy on docker host port
+  - "{{ haproxy_frontend_port }}"
 firewall_allow_udp:
   - "{{ wg_listen_port }}"
-firewall_forwarding: true # Needed for docker networking
 
-docker_enabled: true
-docker_dns_servers: []
-docker_dns_search: []
-docker_live_restore: true
-docker_data_root: "/data/docker-data"
-docker_containerd_root: "/data/containerd"
-docker_wait_for_units:
-  - "wg-quick@{{ wg_interface }}.service" # the relay's tunnel backend needs wg0 up before HAProxy starts
+## Relay: public 443 to the home gateway, TCP only, nothing terminated.
+haproxy_enabled: true
+haproxy_branch: "3.4"
+haproxy_maxconn: 4096
+haproxy_chroot: auto # an anonymous, empty, read-only directory; nothing here needs the filesystem after start
+haproxy_timeouts:
+  connect: 5s
+  client: 30s
+  server: 30s
+  tunnel: 12h # governs an established relayed connection; the far end serves streams and websockets lasting hours
+haproxy_wait_for_units:
+  - "wg-quick@{{ wg_interface }}.service"
+haproxy_frontend_interface: eth0
+haproxy_frontend_port: 443
+# Every path carries the real client address in a PROXY protocol v2 header.
+# Checks complete a TLS handshake with the gateway through that same path, so a broken DNAT or a dead entrypoint reads as DOWN.
+haproxy_server_options: "inter 5s fall 3 rise 2 send-proxy-v2 check check-ssl verify none check-send-proxy"
+haproxy_backend_servers:
+  # Direct TCP over the WAN, one connection per client, so the provider's UDP policing never applies.
+  # The address is the router's current public one, read from the WireGuard peer.
+  - { name: home, port: 8443, follow_wg_interface: "{{ wg_interface }}" }
+  - { name: tunnel, address: 10.60.60.1, port: 8443, backup: true }
+haproxy_metrics_address: "{{ wg_address | ansible.utils.ipaddr('address') }}" # by address: a listener bound to wg0 dies when the interface is recreated
+haproxy_metrics_port: 8405

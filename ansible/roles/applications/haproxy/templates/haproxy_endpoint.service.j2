@@ -1,0 +1,22 @@
+# Managed by Ansible - applications.haproxy role
+# Sets the address of {{ _haproxy_follow[0].name }} from the endpoint of the WireGuard peer on
+# {{ _haproxy_follow[0].follow_wg_interface }}. Stops and restarts with HAProxy, and is signalled on its reload.
+
+[Unit]
+Description=HAProxy server address from a WireGuard peer endpoint
+After=haproxy.service
+PartOf=haproxy.service
+ReloadPropagatedFrom=haproxy.service
+
+[Service]
+Environment=WG_INTERFACE={{ _haproxy_follow[0].follow_wg_interface }}
+Environment=HAPROXY_BACKEND=relay_out
+Environment=HAPROXY_SERVER={{ _haproxy_follow[0].name }}
+Environment=HAPROXY_PORT={{ _haproxy_follow[0].port }}
+ExecStart=/usr/local/sbin/haproxy-endpoint
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=haproxy.service

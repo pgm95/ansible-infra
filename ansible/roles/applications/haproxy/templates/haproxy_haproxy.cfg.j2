@@ -7,10 +7,15 @@ global
     # `log stdout` hands lines to the systemd unit, which lands them in the
     # journal. Avoids the /dev/log plus chroot arrangement entirely.
     log stdout format raw local0
+{% if haproxy_maxconn | int > 0 %}
     maxconn {{ haproxy_maxconn }}
+{% endif %}
     user haproxy
     group haproxy
-    stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners
+{% if haproxy_chroot | length > 0 %}
+    chroot {{ haproxy_chroot }}
+{% endif %}
+    stats socket /run/haproxy/admin.sock mode 660 level admin
     stats timeout 30s
 
 defaults
@@ -18,32 +23,42 @@ defaults
     mode tcp
     option tcplog
     option dontlognull
-    timeout connect {{ haproxy_timeout_connect }}
-    timeout client {{ haproxy_timeout_client }}
-    timeout server {{ haproxy_timeout_server }}
-    # Governs an established relayed connection. The far end serves streams and
-    # websockets lasting hours, so this is the timeout that actually matters.
-    timeout tunnel {{ haproxy_timeout_tunnel }}
+{% for name, value in haproxy_timeouts | dictsort %}
+    timeout {{ name }} {{ value }}
+{% endfor %}
 
 frontend relay_in
-    bind {{ haproxy_frontend_address }}:{{ haproxy_frontend_port }}
-    mode tcp
-    option tcplog
+    # Bound to the interface, not to an address: the socket only accepts
+    # packets the kernel attributes to that device (SO_BINDTODEVICE).
+    bind 0.0.0.0:{{ haproxy_frontend_port }} interface {{ haproxy_frontend_interface }}
     default_backend relay_out
 
 backend relay_out
-    mode tcp
-    # Active check, so clients are refused promptly while the tunnel is down
-    # rather than waiting out the connect timeout.
     option tcp-check
-    server {{ haproxy_backend_name }} {{ haproxy_backend_address }}:{{ haproxy_backend_port }} send-proxy-v2 check inter {{ haproxy_check_interval }} fall {{ haproxy_check_fall }} rise {{ haproxy_check_rise }}
-{% if haproxy_metrics_enabled %}
+{% if haproxy_server_options | length > 0 %}
+    default-server {{ haproxy_server_options }}
+{% endif %}
+{% for server in haproxy_backend_servers %}
+{# A followed server gets its address at runtime. The runtime API can only
+   change an address within the same family, so the placeholder fixes it to
+   IPv4, and `disabled` keeps checks off it until the address is set. #}
+    server {{ server.name }} {{ server.address | default('0.0.0.0') }}:{{ server.port }}{{ ' disabled' if server.follow_wg_interface is defined else '' }}{{ ' backup' if server.backup | default(false) else '' }}
+{% endfor %}
+{% if haproxy_metrics_port | int > 0 %}
 
-# Bound to the tunnel address only. This is the one thing scraped on this host.
+# Exporter and health endpoint: the tunnel address and loopback. Bound to the
+# address, not to the tunnel interface: a socket bound to a device dies for
+# good when the device is recreated, and neither HAProxy nor a reload notices.
 frontend metrics
     bind {{ haproxy_metrics_address }}:{{ haproxy_metrics_port }}
+    bind 127.0.0.1:{{ haproxy_metrics_port }}
     mode http
     option httplog
+    # Only abnormal requests are logged: scrapes and health probes would
+    # otherwise drown the relay lines, which are the only per-connection record
+    # of which server a client was sent to.
+    option dontlog-normal
+    http-request return status 200 content-type text/plain string "ok\n" if { path /healthz }
     http-request use-service prometheus-exporter if { path /metrics }
     http-request deny
 {% endif %}

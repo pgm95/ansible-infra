@@ -4,9 +4,11 @@
 # The config is validated with `haproxy -c` before it is written, and changes
 # are applied with a reload, so long lived relayed connections survive.
 
-- name: HAProxy | Resolve paths
+- name: HAProxy | Resolve paths and derived values
   ansible.builtin.set_fact:
     _haproxy_config_path: /etc/haproxy/haproxy.cfg
+    _haproxy_suite: "{{ ansible_facts.distribution_release }}-backports-{{ haproxy_branch }}"
+    _haproxy_follow: "{{ haproxy_backend_servers | selectattr('follow_wg_interface', 'defined') | list }}"
 
 - name: HAProxy | Validate configuration
   ansible.builtin.import_tasks: validate.yml
@@ -18,41 +20,54 @@
     path: /usr/sbin/haproxy
   register: __haproxy_bin
 
-# True on any real run, because the install below provides the unit. Under
-# --check it is only true where HAProxy is already present, since the install is
-# reported rather than performed. Consumed by the service task and the handler.
-- name: HAProxy | Record whether the service will exist
+- name: HAProxy | Check for an existing follower unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/haproxy-endpoint.service
+  register: __haproxy_follower_unit
+
+# True on any real run, because the tasks below provide the units. Under
+# --check they are only true where the unit is already present, since installs
+# and unit files are reported rather than written. Consumed by the service
+# tasks and the handlers.
+- name: HAProxy | Record whether the services will exist
   ansible.builtin.set_fact:
     _haproxy_service_present: "{{ __haproxy_bin.stat.exists or not ansible_check_mode }}"
+    _haproxy_follower_present: >-
+      {{ _haproxy_follow | length > 0
+         and (__haproxy_follower_unit.stat.exists or not ansible_check_mode) }}
 
-# deb822_repository runs on the target and needs this module there.
-- name: HAProxy | Install the repository module dependency
-  ansible.builtin.apt:
-    name: python3-debian
-    state: present
+- name: HAProxy | Vendor repository
+  when: haproxy_branch | length > 0
+  block:
+    # deb822_repository runs on the target and needs this module there.
+    - name: HAProxy | Install the repository module dependency
+      ansible.builtin.apt:
+        name: python3-debian
+        state: present
 
-- name: HAProxy | Add the HAProxy repository
-  ansible.builtin.deb822_repository:
-    name: haproxy
-    types: [deb]
-    uris: "{{ haproxy_apt_uri }}"
-    suites: "{{ ansible_facts.distribution_release }}-backports-{{ haproxy_branch }}"
-    components: [main]
-    signed_by: "{{ haproxy_apt_key }}"
-    state: present
-  register: __haproxy_repo
+    - name: HAProxy | Add the HAProxy repository
+      ansible.builtin.deb822_repository:
+        name: haproxy
+        types: [deb]
+        uris: "{{ haproxy_apt_uri }}"
+        suites: "{{ _haproxy_suite }}"
+        components: [main]
+        signed_by: "{{ haproxy_apt_key }}"
+        state: present
+      register: __haproxy_repo
 
-# A separate refresh, not update_cache on the install below. The apt module
-# validates default_release when it opens the cache, which happens before it
-# runs the update, so a suite added moments ago is rejected as unknown no matter
-# what update_cache says. Fetching the InRelease first is what makes -t resolve.
-#
-# Not a handler despite running on change: handlers fire at flush time, after
-# the install below has already failed. The ordering is the whole point.
-- name: HAProxy | Refresh the apt cache for the new repository # noqa: no-handler
-  when: __haproxy_repo is changed
-  ansible.builtin.apt:
-    update_cache: true
+    # A separate refresh, not update_cache on the install below. The apt module
+    # validates default_release when it opens the cache, which happens before
+    # it runs the update, so a suite added moments ago is rejected as unknown
+    # no matter what update_cache says. Fetching the InRelease first is what
+    # makes -t resolve.
+    #
+    # Not a handler despite running on change: handlers fire at flush time,
+    # after the install below has already failed. The ordering is the point.
+    - name: HAProxy | Refresh the apt cache for the new repository # noqa: no-handler
+      when: __haproxy_repo is changed
+      ansible.builtin.apt:
+        update_cache: true
 
 # The vendor suite is marked NotAutomatic, so apt will not choose it on its own.
 # default_release names it explicitly for this install.
@@ -61,34 +76,75 @@
 # file was only reported, never written, so apt cannot resolve the branch suite
 # and would fail on a release it has never seen.
 - name: HAProxy | Install HAProxy
-  when: not (ansible_check_mode and __haproxy_repo is changed)
+  when: not (ansible_check_mode and __haproxy_repo is defined and __haproxy_repo is changed)
   ansible.builtin.apt:
     name: haproxy
     state: present
-    default_release: "{{ ansible_facts.distribution_release }}-backports-{{ haproxy_branch }}"
-  register: __haproxy_pkg
+    default_release: "{{ _haproxy_suite if haproxy_branch | length > 0 else omit }}"
 
-# Without this the metrics frontend cannot bind the tunnel address until the
-# tunnel is up, and a reboot would leave the whole service dead waiting for it.
-# Same mechanism the tailscale role uses for sshd.
-- name: HAProxy | Allow binding addresses that do not exist yet
-  when: haproxy_nonlocal_bind | bool
+# A listener bound to an interface fails to start while the interface does not
+# exist, so HAProxy is ordered after the units that create them.
+- name: HAProxy | Ensure the unit drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/haproxy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: HAProxy | Order HAProxy after the declared units
   ansible.builtin.copy:
-    dest: /etc/sysctl.d/99-ansible-haproxy.conf
+    dest: /etc/systemd/system/haproxy.service.d/wait-for-units.conf
     content: |
       # Managed by Ansible - applications.haproxy role
-      # Lets HAProxy bind the tunnel address before the tunnel interface exists.
-      net.ipv4.ip_nonlocal_bind = 1
+      [Unit]
+      {% for unit in haproxy_wait_for_units %}
+      After={{ unit }}
+      Wants={{ unit }}
+      {% endfor %}
     owner: root
     group: root
     mode: "0644"
-  notify: HAProxy | Apply nonlocal bind sysctl
+    backup: true
+  when: haproxy_wait_for_units | length > 0
+  notify: HAProxy | Reload systemd
 
-- name: HAProxy | Apply pending sysctl now
-  ansible.builtin.meta: flush_handlers
+- name: HAProxy | Remove unit ordering where no units are declared
+  ansible.builtin.file:
+    path: /etc/systemd/system/haproxy.service.d/wait-for-units.conf
+    state: absent
+  when: haproxy_wait_for_units | length == 0
+  notify: HAProxy | Reload systemd
+
+# The packaged unit also loads every *.cfg in this directory, after the main
+# file. The role writes nothing there, so anything found is foreign: it would
+# join the running configuration without being declared anywhere.
+- name: HAProxy | Look for configuration the role does not own
+  ansible.builtin.find:
+    paths: /etc/haproxy/conf.d
+    patterns: "*.cfg"
+    file_type: any
+  register: __haproxy_foreign
+
+- name: HAProxy | Refuse to run next to foreign configuration
+  ansible.builtin.assert:
+    that:
+      - __haproxy_foreign.files | length == 0
+    fail_msg: >-
+      /etc/haproxy/conf.d holds configuration this role did not write
+      ({{ __haproxy_foreign.files | map(attribute='path') | join(', ') }}).
+      HAProxy would load it after the managed file. Move it away or declare
+      what it does in the inventory.
+    quiet: true
+
+- name: HAProxy | Check for the drop-in directory
+  ansible.builtin.stat:
+    path: /etc/haproxy/conf.d
+  register: __haproxy_confd
 
 # validate runs haproxy -c against the rendered file, so a config that does not
-# parse is never written and never reloaded.
+# parse is never written and never reloaded. The drop-in directory is checked
+# with it where the package ships one, as the unit does on every reload.
 - name: HAProxy | Deploy configuration
   ansible.builtin.template:
     src: haproxy_haproxy.cfg.j2
@@ -100,8 +156,41 @@
     # haproxy -c needs the binary. Where it is absent the config is still
     # rendered and diffed, just not parsed; on any real run the install above
     # has already provided it.
-    validate: "{{ 'haproxy -c -f %s' if __haproxy_bin.stat.exists else omit }}"
+    validate: >-
+      {{ ('haproxy -c -f %s' ~ (' -f /etc/haproxy/conf.d' if __haproxy_confd.stat.exists else ''))
+         if __haproxy_bin.stat.exists else omit }}
   notify: HAProxy | Reload haproxy
+
+# The follower is installed before HAProxy starts, so the server it serves is
+# given its address within a second of the first start.
+- name: HAProxy | Endpoint follower
+  when: _haproxy_follow | length > 0
+  block:
+    # socat talks to the admin socket, wg reads the peer endpoint.
+    - name: HAProxy | Install what the follower calls
+      ansible.builtin.apt:
+        name: [socat, wireguard-tools]
+        state: present
+
+    - name: HAProxy | Deploy the follower script
+      ansible.builtin.copy:
+        src: haproxy-endpoint.sh
+        dest: /usr/local/sbin/haproxy-endpoint
+        owner: root
+        group: root
+        mode: "0755"
+      notify: HAProxy | Restart the endpoint follower
+
+    - name: HAProxy | Deploy the follower unit
+      ansible.builtin.template:
+        src: haproxy_endpoint.service.j2
+        dest: /etc/systemd/system/haproxy-endpoint.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - HAProxy | Reload systemd
+        - HAProxy | Restart the endpoint follower
 
 # The unit ships with the package, so under --check on a host without it there
 # is nothing to enable; the install above was only reported.
@@ -111,7 +200,19 @@
     name: haproxy
     enabled: true
     state: started
+    daemon_reload: true
 
+- name: HAProxy | Enable and start the endpoint follower
+  when: _haproxy_follower_present | bool
+  ansible.builtin.systemd_service:
+    name: haproxy-endpoint
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# After the start, so a reload never meets a stopped service. The package
+# starts HAProxy on its own default file at install; this is what moves a
+# first run onto the deployed one.
 - name: HAProxy | Apply pending configuration changes now
   ansible.builtin.meta: flush_handlers
 
@@ -123,17 +224,30 @@
       register: __haproxy_listeners
       changed_when: false
 
-    # The backend is expected to be DOWN whenever the tunnel is down. That is
-    # the designed behaviour, so only the frontend bind is asserted here.
+    # Backend servers are expected to be DOWN whenever their path is down. That
+    # is the designed behaviour, so only the binds are asserted here.
     - name: HAProxy | Assert the public frontend is listening
       ansible.builtin.assert:
         that:
-          - __haproxy_listeners.stdout is search(haproxy_frontend_address | regex_escape
-            ~ ':' ~ haproxy_frontend_port)
+          - __haproxy_listeners.stdout is search('%' ~ haproxy_frontend_interface | regex_escape
+            ~ ':' ~ haproxy_frontend_port ~ '\\s')
         fail_msg: >-
-          Nothing is listening on {{ haproxy_frontend_address }}:{{ haproxy_frontend_port }}.
-          Check `journalctl -u haproxy` on {{ inventory_hostname }}.
+          Nothing is listening on {{ haproxy_frontend_interface }}:{{ haproxy_frontend_port }}.
+          Check `journalctl -u haproxy` on {{ inventory_hostname }}; another
+          process holding the port prevents the bind.
         success_msg: >-
-          Relay listening on {{ haproxy_frontend_address }}:{{ haproxy_frontend_port }},
-          backend {{ haproxy_backend_address }}:{{ haproxy_backend_port }}
+          Relay listening on {{ haproxy_frontend_interface }}:{{ haproxy_frontend_port }},
+          servers {{ haproxy_backend_servers | map(attribute='name') | join(', ') }}
+        quiet: true
+
+    - name: HAProxy | Assert the metrics frontend is listening
+      when: haproxy_metrics_port | int > 0
+      ansible.builtin.assert:
+        that:
+          - __haproxy_listeners.stdout is search('(^|\\s)' ~ haproxy_metrics_address | regex_escape
+            ~ ':' ~ haproxy_metrics_port ~ '\\s')
+        fail_msg: >-
+          Nothing is listening on {{ haproxy_metrics_address }}:{{ haproxy_metrics_port }}.
+          Check `journalctl -u haproxy` on {{ inventory_hostname }}.
+        success_msg: "Metrics listening on {{ haproxy_metrics_address }}:{{ haproxy_metrics_port }}"
         quiet: true

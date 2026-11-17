@@ -11,72 +11,65 @@
     success_msg: "Platform validated"
     quiet: true
 
-- name: HAProxy | Validate frontend binding
+- name: HAProxy | Validate the public frontend
   ansible.builtin.assert:
     that:
-      - haproxy_frontend_address | length > 0
-      - haproxy_frontend_address | ansible.utils.ipaddr is truthy
+      - haproxy_frontend_interface | length > 0
       - haproxy_frontend_port | int > 0
       - haproxy_frontend_port | int < 65536
     fail_msg: >-
-      haproxy_frontend_address must be the public address to bind and
+      haproxy_frontend_interface must name the public interface and
       haproxy_frontend_port a valid port (got:
-      {{ haproxy_frontend_address | default('undefined') }}:{{ haproxy_frontend_port | default('?') }}).
-    success_msg: "Frontend validated: {{ haproxy_frontend_address }}:{{ haproxy_frontend_port }}"
+      '{{ haproxy_frontend_interface }}', {{ haproxy_frontend_port }}).
+    success_msg: "Frontend validated: {{ haproxy_frontend_interface }}:{{ haproxy_frontend_port }}"
     quiet: true
 
-- name: HAProxy | Validate backend
+- name: HAProxy | Validate that backend servers are declared
   ansible.builtin.assert:
     that:
-      - haproxy_backend_address | length > 0
-      - haproxy_backend_address | ansible.utils.ipaddr is truthy
-      - haproxy_backend_port | int > 0
-      - haproxy_backend_port | int < 65536
+      - haproxy_backend_servers | length > 0
+      - haproxy_backend_servers | map(attribute='name') | unique | length == haproxy_backend_servers | length
+      - _haproxy_follow | length <= 1
     fail_msg: >-
-      haproxy_backend_address must be the address reached over the tunnel and
-      haproxy_backend_port a valid port (got:
-      {{ haproxy_backend_address | default('undefined') }}:{{ haproxy_backend_port | default('?') }}).
-      An empty value usually means the variable it interpolates is unset.
-    success_msg: "Backend validated: {{ haproxy_backend_address }}:{{ haproxy_backend_port }}"
+      haproxy_backend_servers needs at least one server, unique names, and at
+      most one server with follow_wg_interface (got
+      {{ haproxy_backend_servers | length }} servers,
+      {{ _haproxy_follow | length }} following a peer).
+    success_msg: "Backend validated: {{ haproxy_backend_servers | map(attribute='name') | join(', ') }}"
     quiet: true
 
-- name: HAProxy | Validate metrics binding
-  when: haproxy_metrics_enabled | bool
+- name: HAProxy | Validate each backend server
   ansible.builtin.assert:
     that:
-      - haproxy_metrics_address | length > 0
-      - haproxy_metrics_address | ansible.utils.ipaddr is truthy
-      - haproxy_metrics_port | int > 0
+      - item.name | default('') | length > 0
+      - item.port | default(0) | int > 0
+      - item.port | default(0) | int < 65536
+      - (item.address is defined) != (item.follow_wg_interface is defined)
+      - item.address is not defined or item.address | ansible.utils.ipaddr is truthy
+      - item.follow_wg_interface is not defined or item.follow_wg_interface | length > 0
+    fail_msg: >-
+      Backend server '{{ item.name | default('unnamed') }}' needs a name, a
+      valid port, and either an address or follow_wg_interface, not both
+      (got: {{ item }}).
+    quiet: true
+  loop: "{{ haproxy_backend_servers }}"
+  loop_control:
+    label: "{{ item.name | default('unnamed') }}"
+
+# The exporter names every server and its state. Binding it to an address of
+# the public interface, or to every address, would publish it.
+- name: HAProxy | Validate the metrics binding
+  when: haproxy_metrics_port | int > 0
+  ansible.builtin.assert:
+    that:
       - haproxy_metrics_port | int < 65536
+      - haproxy_metrics_address | ansible.utils.ipaddr is truthy
+      - haproxy_metrics_address not in ['0.0.0.0', '::']
+      - haproxy_metrics_address != (ansible_facts[haproxy_frontend_interface] | default({})).get('ipv4', {}).get('address', '')
     fail_msg: >-
-      haproxy_metrics_address must be this host's tunnel address
-      (got: {{ haproxy_metrics_address | default('undefined') }}). The exporter
-      must never be bound to a public address; set haproxy_metrics_enabled to
-      false if it is not wanted.
+      haproxy_metrics_address must be this host's tunnel address, not a
+      wildcard and not the address of the public interface
+      {{ haproxy_frontend_interface }} (got: '{{ haproxy_metrics_address }}').
+      Set haproxy_metrics_port to 0 if the exporter is not wanted.
     success_msg: "Metrics validated: {{ haproxy_metrics_address }}:{{ haproxy_metrics_port }}"
-    quiet: true
-
-# The relay exists to hand the far end a real client address. Binding the
-# exporter to the same address the public frontend uses would publish it.
-- name: HAProxy | Refuse to expose metrics publicly
-  when: haproxy_metrics_enabled | bool
-  ansible.builtin.assert:
-    that:
-      - haproxy_metrics_address != haproxy_frontend_address
-    fail_msg: >-
-      haproxy_metrics_address is the same as haproxy_frontend_address
-      ({{ haproxy_frontend_address }}), which would publish the exporter. Bind
-      it to the tunnel address instead.
-    success_msg: "Metrics are not on the public address"
-    quiet: true
-
-- name: HAProxy | Validate tunnel timeout is set
-  ansible.builtin.assert:
-    that:
-      - haproxy_timeout_tunnel | length > 0
-    fail_msg: >-
-      haproxy_timeout_tunnel is empty. Established relayed connections would
-      then fall back to the much shorter client and server timeouts, cutting
-      long lived streams.
-    success_msg: "Tunnel timeout: {{ haproxy_timeout_tunnel }}"
     quiet: true

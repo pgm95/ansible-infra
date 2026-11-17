@@ -165,6 +165,20 @@ net_iface_configure: false           # (boolean) Enable network interface config
 # firewall_allow_icmp: true          # (boolean) Accept ping and ICMP error types
 # firewall_forwarding: false         # (boolean) Allow forwarding (needed for Docker published ports)
 
+## Role: applications/haproxy (TCP relay bound by interface)
+# haproxy_enabled: false             # (boolean) Enable the HAProxy relay
+# haproxy_branch: ""                 # (string) Vendor branch from haproxy.debian.net; empty installs the distribution's package
+# haproxy_maxconn: 0                 # (integer) Global connection limit (0 = HAProxy default)
+# haproxy_chroot: ""                 # (string) chroot of the workers: a directory or "auto"; empty leaves it out
+# haproxy_timeouts: {}               # (dict) Timeout name to value; anything not listed is HAProxy's default
+# haproxy_wait_for_units: []         # (list) Units haproxy is ordered after (the one creating a bound interface)
+# haproxy_frontend_interface: ""     # (string) Interface of the public frontend (required)
+# haproxy_frontend_port: 0           # (integer) Port of the public frontend (required)
+# haproxy_backend_servers: []        # (list) Servers: name, port, address or follow_wg_interface, backup
+# haproxy_server_options: ""         # (string) default-server options (checks, PROXY protocol)
+# haproxy_metrics_port: 0            # (integer) Exporter port (0 = none)
+# haproxy_metrics_address: ""        # (string) Address the exporter binds next to loopback (the tunnel address)
+
 ## Role: network/ntp
 # net_ntp_configure: false           # (boolean) Enable NTP time synchronization
 # net_ntp_servers: []                # (list) NTP servers (e.g., ["pool.ntp.org", "time.cloudflare.com"])

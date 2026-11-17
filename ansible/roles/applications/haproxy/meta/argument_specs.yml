@@ -7,12 +7,14 @@
 
 argument_specs:
   main:
-    short_description: TCP mode ingress relay with PROXY protocol v2
+    short_description: TCP mode ingress relay bound by interface
     description:
-      - Accepts public TCP and forwards each connection to one backend over a
-        tunnel, prefixed with a PROXY protocol v2 header
+      - Accepts public TCP on one interface and forwards each connection to the
+        declared backend servers
       - Never terminates TLS and never runs the public frontend in HTTP mode
-      - Exposes the built-in Prometheus exporter on the tunnel address only
+      - One server may follow the endpoint of a WireGuard peer; a small service
+        sets its address through the admin socket
+      - Exposes the built-in Prometheus exporter on a named interface and loopback
       - Validates with haproxy -c before writing, and reloads rather than
         restarts so long lived connections survive
 
@@ -23,9 +25,9 @@ argument_specs:
         default: false
 
       haproxy_branch:
-        description: HAProxy LTS branch to track from the vendor repository
+        description: Vendor branch to track (e.g. "3.4"); empty installs the distribution's package and adds no repository
         type: str
-        default: "3.4"
+        default: ""
 
       haproxy_apt_uri:
         description: Vendor apt repository
@@ -37,99 +39,76 @@ argument_specs:
         type: str
         default: "https://haproxy.debian.net/haproxy-archive-keyring.gpg"
 
-      haproxy_frontend_address:
-        description: Public address to bind. Required when enabled
+      haproxy_maxconn:
+        description: Global connection limit; 0 leaves HAProxy's default
+        type: int
+        default: 0
+
+      haproxy_chroot:
+        description: chroot of the workers, a prepared directory or "auto" for an anonymous empty one; empty leaves it out
+        type: str
+        default: ""
+
+      haproxy_timeouts:
+        description: Timeout name to value for the defaults section; anything not listed is HAProxy's default
+        type: dict
+        default: {}
+
+      haproxy_wait_for_units:
+        description: Units HAProxy is ordered after, typically the one that creates an interface a listener is bound to
+        type: list
+        elements: str
+        default: []
+
+      haproxy_frontend_interface:
+        description: Interface the public frontend is bound to. Required when enabled
         type: str
         default: ""
 
       haproxy_frontend_port:
-        description: |
-          Public port. Use a spare port while the previous path is still
-          serving, and 443 at cutover.
+        description: Port the public frontend listens on. Required when enabled
         type: int
-        default: 443
+        default: 0
 
-      haproxy_backend_address:
-        description: |
-          Host at the far end of the tunnel that receives the traffic.
-          Required when enabled.
-        type: str
-        default: ""
+      haproxy_backend_servers:
+        description: Servers of the relay backend. Required when enabled
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Server name, shown in logs and metrics
+            type: str
+            required: true
+          port:
+            description: Port on the server
+            type: int
+            required: true
+          address:
+            description: Address of the server. Exactly one of address and follow_wg_interface
+            type: str
+          follow_wg_interface:
+            description: |
+              WireGuard interface whose first peer's endpoint becomes the
+              server's address at runtime. The server starts disabled on a
+              placeholder. One server at most.
+            type: str
+          backup:
+            description: Used only while every other server is down
+            type: bool
+            default: false
 
-      haproxy_backend_port:
-        description: Port on the backend. Not 443, which the far end already uses
-        type: int
-        default: 8443
-
-      haproxy_backend_name:
-        description: Server label, shown in logs and metrics
-        type: str
-        default: manager
-
-      haproxy_check_interval:
-        description: Active TCP health check interval
-        type: str
-        default: "5s"
-
-      haproxy_check_fall:
-        description: Failed checks before the backend is marked down
-        type: int
-        default: 3
-
-      haproxy_check_rise:
-        description: Successful checks before the backend is marked up
-        type: int
-        default: 2
-
-      haproxy_timeout_connect:
-        description: Connect timeout
-        type: str
-        default: "5s"
-
-      haproxy_timeout_client:
-        description: Client inactivity timeout before the connection is established
-        type: str
-        default: "30s"
-
-      haproxy_timeout_server:
-        description: Server inactivity timeout before the connection is established
-        type: str
-        default: "30s"
-
-      haproxy_timeout_tunnel:
-        description: |
-          Governs an established relayed connection. Must match or exceed the
-          far end's own timeouts, since the traffic includes streams and
-          websockets lasting hours.
-        type: str
-        default: "12h"
-
-      haproxy_metrics_enabled:
-        description: Expose the built-in Prometheus exporter
-        type: bool
-        default: true
-
-      haproxy_metrics_address:
-        description: |
-          Tunnel address to bind the exporter to. Never a public address; the
-          role refuses to bind it to haproxy_frontend_address.
+      haproxy_server_options:
+        description: Options applied to every server through default-server (checks, PROXY protocol)
         type: str
         default: ""
 
       haproxy_metrics_port:
-        description: Exporter port
+        description: Port of the Prometheus exporter and health endpoint; 0 leaves them out
         type: int
-        default: 8405
+        default: 0
 
-      haproxy_nonlocal_bind:
-        description: |
-          Set net.ipv4.ip_nonlocal_bind=1 so HAProxy can bind the tunnel
-          address before the tunnel interface exists, which keeps a reboot from
-          leaving the service dead.
-        type: bool
-        default: true
-
-      haproxy_maxconn:
-        description: Global connection limit
-        type: int
-        default: 2048
+      haproxy_metrics_address:
+        description: Address the exporter is bound to, next to loopback; the tunnel address, never a public one
+        type: str
+        default: ""

@@ -1,5 +1,11 @@
 ---
-# HAProxy role handlers
+# HAProxy role handlers. Order matters: handlers run in the order defined here.
+
+# Unit files and ordering drop-ins. An ordering drop-in takes effect at the
+# next activation, so a reload of systemd is all it needs.
+- name: HAProxy | Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
 
 # Reload, not restart: established relayed connections survive a reload, and
 # some of them are hours-long streams. The config is validated before it is
@@ -13,6 +19,8 @@
     name: haproxy
     state: reloaded
 
-- name: HAProxy | Apply nonlocal bind sysctl
-  ansible.builtin.command: sysctl -p /etc/sysctl.d/99-ansible-haproxy.conf
-  changed_when: true
+- name: HAProxy | Restart the endpoint follower
+  when: _haproxy_follower_present | default(false) | bool
+  ansible.builtin.systemd_service:
+    name: haproxy-endpoint
+    state: restarted
