@@ -922,34 +922,6 @@
       },
       "description": "NTP server addresses"
     },
-    "net_iface_configure": {
-      "type": "boolean",
-      "description": "Configure network interface"
-    },
-    "net_iface_name": {
-      "type": "string",
-      "description": "Interface name (eth0, ens3, etc.)"
-    },
-    "net_iface_mode": {
-      "type": "string",
-      "enum": [
-        "static",
-        "dhcp"
-      ],
-      "description": "IP configuration mode"
-    },
-    "net_iface_address": {
-      "type": "string",
-      "description": "Static IP address (with optional CIDR)"
-    },
-    "net_iface_netmask": {
-      "type": "string",
-      "description": "Subnet mask"
-    },
-    "net_iface_gateway": {
-      "type": "string",
-      "description": "Default gateway"
-    },
     "tailscale_enabled": {
       "type": "boolean",
       "description": "Install and configure Tailscale"

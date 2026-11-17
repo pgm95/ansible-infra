@@ -139,14 +139,6 @@ dotfiles_repo_branch: "main"         # (string) Git branch to checkout
 # dotfiles_cache_dir: "{{ lookup('config', 'ANSIBLE_HOME') }}/cache/dotfiles" # (string) Local git cache
 # dotfiles_staging_dir: /var/lib/dotfiles # (string) Persistent remote source directory
 
-## Role: network/interface
-net_iface_configure: false           # (boolean) Enable network interface configuration
-# net_iface_name: ""                 # (string) Interface name (e.g., "eth0") -- empty = auto-detect
-# net_iface_mode: "static"           # (string) IP mode: "static" | "dhcp"
-# net_iface_address: ""              # (string) Static IP with optional CIDR (e.g., "192.168.1.100/24")
-# net_iface_netmask: "255.255.255.0" # (string) Subnet mask (used if address has no CIDR)
-# net_iface_gateway: ""              # (string) Default gateway IP
-
 ## Role: network/wireguard
 # wg_enabled: false                  # (boolean) Enable WireGuard configuration
 # wg_interface: wg0                  # (string) Interface name; drives the unit and file names

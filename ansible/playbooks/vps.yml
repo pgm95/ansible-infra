@@ -6,7 +6,6 @@
 #   - users + ssh first so subsequent roles can authenticate over SSH and
 #     so any user-keyed deployment (e.g. dotfiles rsync) has keys in place
 #   - hostname before tailscale so the device registers with the right name
-#   - network/interface late so a misapplied IP change can't break earlier roles
 
 - name: Setup VPS
   hosts: vps
@@ -19,7 +18,6 @@
     - name: Gather facts for network and system configuration
       ansible.builtin.setup:
       when: >
-        'interface' in ansible_run_tags or
         'hostname' in ansible_run_tags or
         'tailscale' in ansible_run_tags or
         'wireguard' in ansible_run_tags or
@@ -60,9 +58,6 @@
       tags: [dns]
     - role: network/ntp
       tags: [ntp]
-    - role: network/interface
-      tags: [interface]
-      when: net_iface_configure
     - role: network/wireguard
       tags: [wireguard]
       when: wg_enabled
