@@ -1,14 +1,25 @@
 ---
-# Swap management - disable swap for container/VM workloads
+# Swap management: off everywhere it is declared off, or on for the devices a
+# host declares.
 
-- name: Check current swap status
+- name: Swap | Validate configuration
+  ansible.builtin.assert:
+    that:
+      - not (swap_disable | bool and swap_devices | length > 0)
+    fail_msg: >-
+      swap_disable is true and swap_devices lists
+      {{ swap_devices | join(', ') }}. Declare one or the other.
+    quiet: true
+
+- name: Swap | Read active swap
   ansible.builtin.command:
-    cmd: swapon --show --noheadings
+    cmd: swapon --show=NAME --noheadings
   register: __swap_status
   changed_when: false
   failed_when: false
+  check_mode: false
 
-- name: Disable swap immediately
+- name: Swap | Disable swap immediately
   ansible.builtin.command:
     cmd: swapoff -a
   when:
@@ -17,7 +28,7 @@
   changed_when: true
   register: __swap_disabled
 
-- name: Remove swap entries from /etc/fstab
+- name: Swap | Remove swap entries from /etc/fstab
   ansible.builtin.lineinfile:
     path: /etc/fstab
     state: absent
@@ -26,7 +37,7 @@
   when: swap_disable
   register: __fstab_modified
 
-- name: Display swap status
+- name: Swap | Display swap status
   ansible.builtin.debug:
     msg: |
       Swap configuration updated:
@@ -35,3 +46,56 @@
       - Current swap: {{ __swap_status.stdout if __swap_status.stdout else 'none' }}
     verbosity: 1
   when: swap_disable
+
+# ============================================================================
+# Declared swap devices
+# ============================================================================
+# The role only uses a device that already carries a swap signature. It never
+# formats one: a wrong name in the inventory must not cost a filesystem.
+
+- name: Swap | Read the signature of the declared devices
+  ansible.builtin.command:
+    cmd: blkid -s TYPE -o value {{ item }}
+  loop: "{{ swap_devices }}"
+  register: __swap_signatures
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Swap | Refuse devices that are not swap
+  ansible.builtin.assert:
+    that:
+      - item.stdout | trim == 'swap'
+    fail_msg: >-
+      {{ item.item }} does not carry a swap signature
+      (got: '{{ item.stdout | trim | default('none', true) }}'). The role does
+      not format devices; run mkswap on it by hand if it is the right one.
+    quiet: true
+  loop: "{{ __swap_signatures.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Swap | Declare the devices in /etc/fstab
+  ansible.posix.mount:
+    src: "{{ item }}"
+    path: none
+    fstype: swap
+    opts: sw
+    state: present
+    backup: true
+  loop: "{{ swap_devices }}"
+
+- name: Swap | Activate the declared devices
+  ansible.builtin.command:
+    cmd: swapon {{ item }}
+  loop: "{{ swap_devices }}"
+  when: item not in __swap_status.stdout_lines | map('trim') | list
+  changed_when: true
+
+- name: Swap | Name pending activations
+  ansible.builtin.debug:
+    msg: "Would activate swap on {{ item }}"
+  loop: "{{ swap_devices }}"
+  when:
+    - ansible_check_mode
+    - item not in __swap_status.stdout_lines | map('trim') | list

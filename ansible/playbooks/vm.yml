@@ -57,7 +57,7 @@
   roles:
     - role: common/users
       tags: [users]
-      when: users_list is defined and users_list | length > 0
+      when: (users_list | default([]) | length > 0) or (users_root_password | default('') | length > 0)
     - role: common/ssh
       tags: [ssh]
     - role: common/packages

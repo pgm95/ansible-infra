@@ -1,13 +1,6 @@
 ---
-# ============================================================================
-# Users Role - User and Group Management
-# ============================================================================
-# Creates users, groups, passwords, and sudo access. SSH key deployment is
-# handled by the common/ssh role.
 
-# ============================================================================
-# User Management Validation
-# ============================================================================
+## User Management Validation =========================
 
 - name: Validate user password requirements
   ansible.builtin.assert:
@@ -88,3 +81,15 @@
     - users_list | default([]) | length > 0
     - item.sudo_access | default(false) | bool
     - item.name != 'root' # Root already has full sudo
+
+## Root Console Password =========================
+
+# The salt is fixed per host, so the same password gives the same hash: the task reports a change only when the password differs.
+- name: Set the root password
+  ansible.builtin.user:
+    name: root
+    password: >-
+      {{ users_root_password | password_hash('sha512', (inventory_hostname | hash('sha256'))[:16], rounds=656000) }}
+    update_password: always
+  no_log: true
+  when: users_root_password | length > 0

@@ -229,18 +229,6 @@
   notify: SSH | Reload sshd
   tags: [ssh_config]
 
-# sshd takes the first value it sees across sshd_config.d in lexical order, so
-# a provider drop-in that re-enables password root login is only harmless while
-# it happens to sort after ours. Remove the ones we know about by name; keys
-# were deployed above, so the running play never depends on password auth.
-- name: SSH | Remove foreign sshd drop-ins
-  ansible.builtin.file:
-    path: "/etc/ssh/sshd_config.d/{{ item }}"
-    state: absent
-  loop: "{{ ssh_remove_dropins }}"
-  notify: SSH | Reload sshd
-  tags: [ssh_config]
-
 # ============================================================================
 # Listen Address Binding
 # ============================================================================
@@ -353,8 +341,8 @@
         fail_msg: >-
           sshd is not applying the declared authentication settings (got:
           {{ __sshd_effective.stdout_lines | select('match', '^(passwordauthentication|permitrootlogin) ') | join(', ') }}).
-          Another drop-in in /etc/ssh/sshd_config.d sorts before 99-ansible.conf;
-          add it to ssh_remove_dropins.
+          Another drop-in in /etc/ssh/sshd_config.d sorts before 99-ansible.conf
+          and has to be removed.
         success_msg: "sshd effective: password auth {{ ssh_password_authentication | ternary('yes', 'no') }}, root login {{ ssh_permit_root_login }}"
         quiet: true
 

@@ -1,12 +1,17 @@
 ---
 # yaml-language-server: $schema=../schemas/host.schema.json
 
+vps_provider: racknerd
+
+users_root_password: "{{ lookup('env', 'UNIVERSAL_PASS') }}" # Console only
+
+swap_disable: false
+swap_devices: [/dev/vda2] # The partition the provider's image ships as swap.
+
 hostname_configure: true
 hostname: "{{ inventory_hostname }}"
 
 packages_install_sets: [base, shell, network]
-packages_extra_list:
-  - "cifs-utils"
 
 unattended_upgrades_mode: enabled
 unattended_upgrades_options:
@@ -28,8 +33,6 @@ wg_peers:
 
 ssh_listen_addresses:
   - "{{ wg_address | ansible.utils.ipaddr('address') }}"
-ssh_remove_dropins:
-  - 99-ctrl.conf
 
 firewall_enabled: true
 firewall_trusted_interfaces:

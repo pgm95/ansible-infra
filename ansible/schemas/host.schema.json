@@ -31,7 +31,7 @@
     },
     "system_timezone": {
       "type": "string",
-      "description": "System timezone (e.g. UTC, America/New_York)"
+      "description": "System timezone, canonical IANA name (e.g. Etc/UTC, America/New_York)"
     },
     "ssh_password_authentication": {
       "type": "boolean",
@@ -84,13 +84,6 @@
         "type": "string"
       },
       "description": "Restrict sshd to these addresses plus loopback (e.g. the tunnel address)"
-    },
-    "ssh_remove_dropins": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "File names under /etc/ssh/sshd_config.d to delete (provider drop-ins that re-enable password root login)"
     },
     "ssh_authorized_keys": {
       "type": "array",
@@ -161,6 +154,17 @@
     "users_sudo_nopasswd": {
       "type": "boolean",
       "description": "Allow sudo without password for all users"
+    },
+    "users_root_password": {
+      "type": "string",
+      "description": "Plain text root password, hashed per host (empty = unmanaged)"
+    },
+    "vps_provider": {
+      "type": "string",
+      "enum": [
+        "racknerd"
+      ],
+      "description": "Provider whose image the VPS play normalises (playbooks/tasks/<provider>.yml)"
     },
     "packages_fullupgrade": {
       "type": "boolean",
@@ -654,6 +658,13 @@
     "swap_disable": {
       "type": "boolean",
       "description": "Disable swap"
+    },
+    "swap_devices": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Existing swap devices to declare in fstab and activate (never formatted)"
     },
     "net_dns_configure": {
       "type": "boolean",

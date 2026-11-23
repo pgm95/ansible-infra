@@ -51,4 +51,3 @@ ssh_listen_addresses: [] # (list) Restrict sshd to these addresses plus loopback
                          #   interfaces and removes any binding this role previously applied
 ssh_listen_defer: false # (boolean) Keep ssh_listen_addresses declared but do not bind in this run (a bootstrap
                         #   before the tunnel exists). A run-time switch, not an inventory setting
-ssh_remove_dropins: [] # (list) Files under /etc/ssh/sshd_config.d to delete, e.g. a provider image's 99-ctrl.conf that re-enables password root login

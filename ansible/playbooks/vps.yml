@@ -25,6 +25,10 @@
         'haproxy' in ansible_run_tags or
         'all' in ansible_run_tags
       tags: ["always"]
+    - name: Normalise the provider image
+      ansible.builtin.import_tasks: tasks/racknerd.yml
+      when: vps_provider | default('') == 'racknerd'
+      tags: [racknerd]
     - name: Display user configuration status
       ansible.builtin.debug:
         msg: >-
@@ -33,10 +37,19 @@
              else 'No users configured - root-only system' }}
       tags: ["always"]
 
+  handlers:
+    - name: RackNerd | Rebuild the initramfs
+      ansible.builtin.command: update-initramfs -u -k all
+      changed_when: true
+    - name: RackNerd | Reload sshd
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+
   roles:
     - role: common/users
       tags: [users]
-      when: users_list is defined and users_list | length > 0
+      when: (users_list | default([]) | length > 0) or (users_root_password | default('') | length > 0)
     - role: common/ssh
       tags: [ssh]
     - role: common/hostname

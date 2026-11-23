@@ -15,4 +15,4 @@ argument_specs:
           (US/Eastern), which are absent from Ubuntu without tzdata-legacy.
           An empty string leaves the timezone unmanaged.
         type: str
-        default: UTC
+        default: Etc/UTC

@@ -12,6 +12,7 @@ argument_specs:
       - Disables swap immediately via swapoff
       - Removes swap entries from /etc/fstab
       - Recommended for Kubernetes and container hosts
+      - Alternatively declares existing swap devices in /etc/fstab and activates them
 
 
     options:
@@ -22,3 +23,9 @@ argument_specs:
         description: Disable swap (recommended for container workloads)
         type: bool
         default: false
+
+      swap_devices:
+        description: Block devices to use as swap. They must already carry a swap signature; the role never formats. Not together with swap_disable
+        type: list
+        elements: str
+        default: []

@@ -44,3 +44,9 @@ argument_specs:
         description: Allow sudo without password for users with sudo_access
         type: bool
         default: false
+
+      users_root_password:
+        description: Plain text password for root, hashed with a per-host salt; empty leaves root's password alone
+        type: str
+        default: ""
+        no_log: true

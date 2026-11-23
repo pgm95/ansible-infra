@@ -10,10 +10,12 @@
 # Swap management for container and VM workloads.
 # All variables are user-configurable via group_vars or host_vars.
 #
-# Purpose: Disable swap for Kubernetes/container hosts
+# Purpose: Disable swap for container hosts, or use declared devices as swap
 
 # ============================================================================
 # Feature Control
 # ============================================================================
 
 swap_disable: false # (boolean) Disable swap (recommended for container workloads)
+swap_devices: [] # (list) Block devices to use as swap (fstab entry and activation). They must already carry a
+                 # swap signature; the role never formats. Not together with swap_disable

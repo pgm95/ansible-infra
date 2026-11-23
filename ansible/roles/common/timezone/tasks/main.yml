@@ -50,6 +50,9 @@
     # timedatectl maintains only the /etc/localtime symlink. Debian's
     # /etc/timezone is not touched by it and goes stale, leaving a host that
     # reports one zone through timedatectl and a different one through the file.
+    # The tzdata package rewrites the file on every upgrade with the canonical
+    # name of the zone, so an alias declared here (UTC for Etc/UTC) flips the
+    # file back and forth between the two writers. Declare the canonical name.
     - name: Timezone | Keep Debian /etc/timezone in step
       when: ansible_facts.os_family == 'Debian'
       ansible.builtin.copy:

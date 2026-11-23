@@ -17,7 +17,7 @@ ansible_python_interpreter: /usr/bin/python3
 # unattended_upgrades_options: {}            # (dict) Unattended-Upgrade keys (Automatic-Reboot, Mail, ...); unlisted keep their default
 
 ## Role: common/timezone
-system_timezone: UTC                 # (string) IANA timezone name (e.g. UTC, America/New_York)
+system_timezone: Etc/UTC             # (string) Canonical IANA name (Etc/UTC, America/New_York), not an alias such as UTC
                                      #   Empty string leaves the timezone unmanaged
 
 ## Role: common/firmware (VMs only)
@@ -31,6 +31,7 @@ hostname_configure: false            # (boolean) Enable hostname configuration
 
 ## Role: common/users
 users_sudo_nopasswd: false           # (boolean) Allow sudo without password
+# users_root_password: ""            # (string) Root password, hashed per host; empty leaves it alone
 # users_list: []
 #   - name: (string, required) Username
 #   - password: (string, required) Plain text (auto-hashed)
@@ -57,7 +58,6 @@ ssh_permit_empty_passwords: false  # (boolean) Allow empty passwords
 # ssh_client_alive_interval: 300     # (integer) Seconds between keepalive messages
 # ssh_client_alive_count_max: 2      # (integer) Missed keepalives before disconnect
 # ssh_listen_addresses: []           # (list) Restrict sshd to these addresses plus loopback (e.g. tunnel address)
-# ssh_remove_dropins: []             # (list) sshd_config.d files to delete (provider drop-ins re-enabling password root login)
 # ssh_root_keys_follow: false        # (boolean) Append to a symlinked /root/.ssh/authorized_keys in place (Proxmox VE)
 
 ## Role: common/packages
@@ -125,6 +125,7 @@ packages_extra_list: [] # (list) Additional packages defined in host_vars
 
 ## Role: common/swap
 swap_disable: true                   # (boolean) Disable swap
+# swap_devices: []                   # (list) Existing swap devices to use; not together with swap_disable
 
 ## Role: common/dotfiles
 dotfiles_enabled: false              # (boolean) Enable dotfiles deployment

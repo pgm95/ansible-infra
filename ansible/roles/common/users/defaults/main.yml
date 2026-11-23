@@ -37,3 +37,9 @@ users_list: [] # (list) User definitions with properties:
 users_sudo_nopasswd: false # (boolean) Allow sudo without password (security consideration)
                                                     # true: NOPASSWD:ALL (no password required)
                                                     # false: Requires password for sudo commands
+
+# ============================================================================
+# Root
+# ============================================================================
+
+users_root_password: "" # (string) Plain text password for root, hashed with a per-host salt; empty leaves root's password alone
