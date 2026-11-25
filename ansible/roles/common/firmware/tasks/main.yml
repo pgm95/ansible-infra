@@ -111,6 +111,7 @@
         fail_msg: >-
           PCI devices of the requested firmware classes have no driver bound:
           {{ __firmware_unbound_classes.stdout_lines | join(', ') }}. Check
-          journalctl -k for the probe error (missing firmware file or passthrough).
+          journalctl -k for the probe error (missing firmware file or passthrough);
+          no probe at all means the running kernel has no driver for the device.
         success_msg: "All class {{ __firmware_classes | join('/') }} devices have a driver bound"
         quiet: true

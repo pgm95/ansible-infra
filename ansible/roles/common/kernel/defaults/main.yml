@@ -1,0 +1,13 @@
+---
+# Purpose: Install a declared kernel and boot it. Cloud images ship a reduced
+# kernel flavour without drivers for real hardware (no DRM, no sound), so a
+# guest with a passed-through device needs another one before its driver can
+# bind. Empty kernel_package leaves the image's kernel alone.
+#
+# An already installed package is left as it is: the role installs, it does
+# not upgrade. Later versions arrive through the host's normal upgrades. Which
+# release the package comes from is apt's decision (packages_apt_pins).
+
+kernel_package: "" # (string) Kernel metapackage to install and boot (linux-image-amd64); empty = unmanaged
+kernel_remove_packages: [] # (list) Package names or dpkg glob patterns removed once the declared kernel runs
+kernel_reboot_timeout: 600 # (integer) Seconds to wait for the guest after the kernel reboot

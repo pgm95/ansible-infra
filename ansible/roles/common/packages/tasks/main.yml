@@ -16,6 +16,17 @@
     success_msg: "Package sets: {{ packages_install_sets | join(', ') | default('none', true) }}"
     quiet: true
 
+- name: Validate apt pins name a version or a release
+  ansible.builtin.assert:
+    that: (item.value.version is defined) != (item.value.release is defined)
+    fail_msg: >-
+      packages_apt_pins.{{ item.key }} needs exactly one of version and release
+      (got: {{ item.value }}).
+    quiet: true
+  loop: "{{ packages_apt_pins | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
 - name: Package management
   block:
     # The unit is the shutdown helper of unattended-upgrades: stopping it ends
@@ -44,8 +55,8 @@
         backup: true
         content: |
           Package: {{ item.key }}
-          Pin: version {{ item.value.version }}
-          Pin-Priority: {{ item.value.priority | default(1001) }}
+          Pin: {{ ('release n=' ~ item.value.release) if item.value.release is defined else ('version ' ~ item.value.version) }}
+          Pin-Priority: {{ item.value.priority | default(500 if item.value.release is defined else 1001) }}
       loop: "{{ packages_apt_pins | dict2items }}"
       loop_control:
         label: "{{ item.key }}"

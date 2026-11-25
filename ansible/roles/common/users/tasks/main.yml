@@ -22,6 +22,69 @@
     - item.shell | default('/bin/bash') not in ['/usr/sbin/nologin', '/bin/false', '/usr/bin/nologin', '/bin/true']
     - item.name != 'root'
 
+## Declared Groups =========================
+
+- name: Validate declared groups
+  ansible.builtin.assert:
+    that:
+      - users_groups | map(attribute='name') | unique | length == users_groups | length
+      - __users_group_ids | unique | length == __users_group_ids | length
+    fail_msg: >-
+      users_groups repeats a group name or a group ID
+      (got: {{ users_groups }}).
+    quiet: true
+  vars:
+    __users_group_ids: "{{ users_groups | selectattr('gid', 'defined') | map(attribute='gid') | list }}"
+  when: users_groups | length > 0
+
+# Read before the change: only a group that existed under another ID leaves
+# device nodes behind that carry the old one.
+- name: Read the current IDs of declared groups
+  ansible.builtin.getent:
+    database: group
+    split: ":"
+  check_mode: false
+  when: users_groups | length > 0
+
+# name:id pairs on both sides; a declared pair the host does not have, for a
+# group the host does have, is a move.
+- name: List declared groups that change their ID
+  ansible.builtin.set_fact:
+    __users_groups_moved: "{{ __users_declared | zip(__users_declared_ids) | map('join', ':') | difference(__users_current) }}"
+  vars:
+    __users_known: "{{ ansible_facts['getent_group'] | default({}) }}"
+    __users_existing: "{{ users_groups | selectattr('gid', 'defined') | selectattr('name', 'in', __users_known.keys() | list) | list }}"
+    __users_declared: "{{ __users_existing | map(attribute='name') | list }}"
+    __users_declared_ids: "{{ __users_existing | map(attribute='gid') | map('string') | list }}"
+    __users_current: >-
+      {{ __users_declared | zip(__users_declared | map('extract', __users_known) | map(attribute=1) | map('string'))
+         | map('join', ':') | list }}
+
+# A group that exists with another ID is moved to the declared one; an ID that
+# another group holds fails here and names it. Files on disk keep the old ID.
+- name: Ensure declared groups
+  ansible.builtin.group:
+    name: "{{ item.name }}"
+    gid: "{{ item.gid | default(omit) }}"
+    system: "{{ item.system | default(false) }}"
+    state: present
+  loop: "{{ users_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# udev resolves group names when it loads its rules, so a moved group is
+# invisible to it until the rules are reloaded; the trigger then re-applies
+# ownership to the device nodes that exist already. A task, not a handler:
+# this role is also loaded as a dependency of other roles, and a handler
+# would run under whichever instance was loaded last, conditions included.
+- name: Re-apply device ownership after a group moved
+  ansible.builtin.shell:
+    cmd: udevadm control --reload && udevadm trigger --action=change && udevadm settle
+  changed_when: true
+  when: __users_groups_moved | length > 0
+
+## Users =========================
+
 - name: Create user groups if specified
   ansible.builtin.group:
     name: "{{ item.group }}"

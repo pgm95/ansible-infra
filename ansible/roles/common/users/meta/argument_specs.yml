@@ -38,6 +38,30 @@ argument_specs:
         elements: dict
         default: []
       # ========================================================================
+      # Groups
+      # ========================================================================
+      users_groups:
+        description: |
+          Groups to ensure, independent of any user. For a group whose numeric
+          ID has to be known outside the host (device access from containers).
+          An existing group is moved to the declared ID and udev re-applies
+          device ownership. Each dict supports:
+            - name: (string, required) Group name
+            - gid: (integer, optional) Group ID
+            - system: (boolean, optional) System group (default: false)
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            type: str
+            required: true
+          gid:
+            type: int
+          system:
+            type: bool
+            default: false
+      # ========================================================================
       # Sudo Configuration
       # ========================================================================
       users_sudo_nopasswd:

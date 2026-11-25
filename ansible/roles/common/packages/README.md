@@ -25,8 +25,10 @@ Installs the package sets a host selects, plus ad-hoc extras, with optional syst
 
 Generic mechanism for pinning package versions via `/etc/apt/preferences.d/`. Keys are package names, values are dicts with:
 
-- `version` (required) - Version glob, e.g. `"1.2.0*"`
-- `priority` (optional, default `1001`) - Pin-Priority. `>= 1001` forces apt to downgrade if a higher version is installed.
+- `version` or `release` (exactly one) - a version glob, e.g. `"1.2.0*"`, or a suite codename, e.g. `trixie-backports`
+- `priority` (optional) - Pin-Priority. Defaults to `1001` for a version pin (`>= 1001` forces apt to downgrade if a higher version is installed) and to `500` for a release pin.
+
+A release pin at `500` puts that release level with the distribution's own for one package, so the newer version is installed and later upgrades follow that release. Nothing else on the host moves, unlike `apt -t`, which raises the whole release.
 
 Pins land before the system upgrade task, so they protect the upgrade and any subsequent apt operations. Defensive use case: block a known-broken upstream release from being pulled by `apt full-upgrade`.
 

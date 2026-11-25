@@ -2,62 +2,16 @@ locals {
   ssh_keys = compact(split("\n", var.ssh_authorized_keys))
 
   # ---------------------------------------------------------------------------
-  # LXC Definitions
+  # Guest Definitions
   # ---------------------------------------------------------------------------
 
-  lxc_definitions = {
-
-    docker-lxc = {
-      env_scope   = "prod"
-      vm_id       = 103
-      description = ""
-      tags        = ["terraform", "docker"]
-      os_version  = "debian-13"
-      cores       = 2
-      memory = {
-        dedicated = 2048
-        swap      = 2048
-      }
-      started           = false
-      start_on_boot     = false
-      startup_order     = 5
-      disk_datastore_id = "zfs-lxc"
-      idmap_uid         = 1000
-      idmap_gid         = 1000
-      password          = var.universal_pass
-      disks = [
-        { size = 8 },
-        { size = 16, mp = "/data", backup = true, floating = true, slot = 0 },
-      ]
-      network = {
-        bridge      = "vmbr0"
-        vlan_id     = 40
-        address     = "dhcp"
-        mac_address = "BC:24:11:74:D4:08"
-      }
-      features = {
-        fuse    = true
-        nesting = true
-        keyctl  = true
-      }
-      devices = [
-        { path = "/dev/net/tun" },
-      ]
-      bind_mounts = []
-    }
-
-  }
-
-  # ---------------------------------------------------------------------------
-  # VM Definitions
-  # ---------------------------------------------------------------------------
+  lxc_definitions = {}
 
   vm_definitions = {
 
-    # Storage VM: owns the sata pool through the passed-through JMB585 (prod).
-    # net0 serves SMB on the lab VLAN, net1 carries NFS and PBS over the
-    # port-less storage bridge. hostid is pinned so a rebuilt VM imports the
-    # pool without -f; the value is per environment (mise profile).
+    # Owns the sata pool through the passed-through JMB585.
+    # net0 serves SMB on the lab VLAN, net1 carries NFS and PBS over port-less storage bridge.
+    # hostid is pinned so a rebuilt VM imports the pool without -f.
     fileserver = {
       env_scope   = "prod"
       vm_id       = 110
@@ -66,7 +20,7 @@ locals {
       os          = "debian-13"
       cores       = 6
       memory = {
-        dedicated = 16384
+        dedicated = 24576
         floating  = 0 # VFIO pins guest memory; ballooning is meaningless
       }
       on_boot           = true
@@ -96,9 +50,8 @@ locals {
       vendor_datastore_id = "local"
     }
 
-    # Dev twin of fileserver: same shape without the controller. The second
-    # disk is a floating raw volume (no mp, so the vendor data leaves it
-    # alone) that carries a pool named sata, created once by hand.
+    # Dev twin: same shape without the controller. The second disk is a floating raw volume
+    # (no mp, so the vendor data leaves it alone) that carries a pool named sata, created once by hand.
     fileserver-dev = {
       env_scope   = "dev"
       vm_id       = 200
@@ -135,54 +88,21 @@ locals {
       vendor_datastore_id = "local-btrfs"
     }
 
-    swarm-vm = {
+    docker-vm = {
       env_scope   = "prod"
-      vm_id       = 102
+      vm_id       = 105
       description = ""
-      tags        = ["terraform", "swarm"]
+      tags        = ["terraform", "gpu"]
       os          = "debian-13"
-      cores       = 8
-      memory = {
-        dedicated = 20480
-        floating  = 0
-      }
-      on_boot           = true
-      startup_order     = 11
-      machine           = "q35"
-      bios              = "seabios"
-      scsi_hardware     = "virtio-scsi-single"
-      disk_datastore_id = "zfs-vm"
-      disks = [
-        { size = 16, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
-        { size = 128, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 0 },
-      ]
-      network_devices = [
-        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:06:72:8C", address = "dhcp" },
-      ]
-      cloudinit = {
-        username     = "root"
-        password     = var.universal_pass
-        datastore_id = "zfs-vm"
-      }
-      vendor_data_enabled = true
-      vendor_datastore_id = "local"
-    }
-
-    swarm-gpu = {
-      env_scope   = "prod"
-      vm_id       = 104
-      description = ""
-      tags        = ["terraform", "swarm"]
-      os          = "ubuntu-26"
       cores       = 8
       numa        = true
       started     = true
       memory = {
-        dedicated = 16384
+        dedicated = 24576
         floating  = 0
       }
       on_boot           = true
-      startup_order     = 22
+      startup_order     = 10
       machine           = "q35"
       bios              = "ovmf"
       scsi_hardware     = "virtio-scsi-single"
@@ -191,13 +111,14 @@ locals {
       disk_datastore_id = "zfs-vm"
       disks = [
         { size = 16, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
-        { size = 128, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 1 },
+        { size = 256, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 3 },
       ]
       hostpci = [
         { mapping = "B50", pcie = true },
       ]
       network_devices = [
-        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:9B:BE:DC", address = "dhcp" },
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:5C:7C:04", address = "dhcp" },
+        { bridge = "vmbr1", mac_address = "BC:24:11:17:17:C5", address = var.storage_addr_docker, mtu = 9000, queues = 4 },
       ]
       cloudinit = {
         username     = "root"
@@ -208,37 +129,39 @@ locals {
       vendor_datastore_id = "local"
     }
 
-    swarm-qdevice = {
-      env_scope   = "prod"
-      vm_id       = 106
-      description = ""
-      tags        = ["terraform", "swarm"]
+    docker-vm-dev = {
+      env_scope   = "dev"
+      vm_id       = 202
+      description = "Debian 13 Cloud with Docker"
+      tags        = ["terraform", "docker"]
       os          = "debian-13"
-      cores       = 2
+      cores       = 4
       memory = {
-        dedicated = 4096
-        floating  = 0
+        dedicated = 16384
+        floating  = 8192
       }
       on_boot           = true
-      startup_order     = 11
+      startup_order     = 10
       machine           = "q35"
       bios              = "seabios"
       scsi_hardware     = "virtio-scsi-single"
-      disk_datastore_id = "zfs-vm"
+      disk_datastore_id = "local-btrfs"
       disks = [
         { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, backup = true },
-        { size = 8, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = true, floating = true, slot = 2 },
+        # Not backed up: the dev backup target is a 32 GB pool.
+        { size = 128, cache = "none", ssd = true, discard = "on", iothread = true, mp = "/data", backup = false, floating = true, slot = 0 },
       ]
       network_devices = [
-        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:E2:2C:4D", address = "dhcp" },
+        { bridge = "vmbr0", vlan_id = 40, mac_address = "BC:24:11:0F:1B:77", address = "dhcp" },
+        { bridge = "vmbr1", mac_address = "BC:24:11:17:17:CA", address = var.storage_addr_docker, mtu = 9000, queues = 4 },
       ]
       cloudinit = {
         username     = "root"
         password     = var.universal_pass
-        datastore_id = "zfs-vm"
+        datastore_id = "local-btrfs"
       }
       vendor_data_enabled = true
-      vendor_datastore_id = "local"
+      vendor_datastore_id = "local-btrfs"
     }
 
   }
@@ -263,14 +186,12 @@ locals {
     }
     B50 = {
       env_scope = "prod"
-      existing  = true
       map = [
         { id = "8086:e212", iommu_group = 27, path = "0000:c9:00.0", subsystem_id = "8086:1114" },
       ]
     }
     Wi-Fi = {
       env_scope = "dev"
-      existing  = true
       map = [
         { id = "14c3:0616", iommu_group = 17, path = "0000:04:00.0", subsystem_id = "14c3:c616" },
       ]
@@ -280,7 +201,6 @@ locals {
   usb_mapping_definitions = {
     Bluetooth = {
       env_scope = "dev"
-      existing  = true
       map = [
         { id = "0e8d:c616", path = "1-5" },
       ]
@@ -321,9 +241,19 @@ locals {
       env_scope   = "prod"
       schedule    = "03:00"
       storage     = "pbs-fileserver"
-      guests      = ["docker-lxc", "swarm-vm", "swarm-gpu"]
+      guests      = ["docker-vm"]
       extra_vmids = ["100"]
       fleecing    = { enabled = true, storage = "zfs-vm" }
+      notes       = "{{guestname}}"
+      prune       = { keep-all = "1" }
+    }
+    dev = {
+      env_scope   = "dev"
+      schedule    = "03:00"
+      storage     = "pbs-fileserver"
+      guests      = ["docker-vm-dev"]
+      extra_vmids = []
+      fleecing    = { enabled = false, storage = "local-btrfs" }
       notes       = "{{guestname}}"
       prune       = { keep-all = "1" }
     }

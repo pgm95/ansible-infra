@@ -151,6 +151,29 @@
       },
       "description": "List of system users to create"
     },
+    "users_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "gid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "system": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Groups to ensure with a fixed ID, independent of any user (device access from containers)"
+    },
     "users_sudo_nopasswd": {
       "type": "boolean",
       "description": "Allow sudo without password for all users"
@@ -274,6 +297,22 @@
       },
       "description": "Hardware families needing firmware; each maps to a package per distribution and a PCI class that must end up bound"
     },
+    "kernel_package": {
+      "type": "string",
+      "description": "Kernel metapackage to install and boot (VMs only); empty leaves the image's kernel"
+    },
+    "kernel_remove_packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Package names or dpkg glob patterns removed once the declared kernel runs"
+    },
+    "kernel_reboot_timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Seconds to wait for the guest after the kernel reboot"
+    },
     "packages_apt_pins": {
       "type": "object",
       "additionalProperties": {
@@ -282,17 +321,29 @@
           "version": {
             "type": "string"
           },
+          "release": {
+            "type": "string"
+          },
           "priority": {
             "type": "integer",
             "minimum": 1
           }
         },
-        "required": [
-          "version"
+        "oneOf": [
+          {
+            "required": [
+              "version"
+            ]
+          },
+          {
+            "required": [
+              "release"
+            ]
+          }
         ],
         "additionalProperties": false
       },
-      "description": "APT preferences pins, keyed by package name. Each value: { version: <glob>, priority?: <int> }. Written to /etc/apt/preferences.d/<package>."
+      "description": "APT preferences pins, keyed by package name. Each value: { version: <glob> or release: <codename>, priority?: <int> }. Written to /etc/apt/preferences.d/<package>."
     },
     "dotfiles_enabled": {
       "type": "boolean",

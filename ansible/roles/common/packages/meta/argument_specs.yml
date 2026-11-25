@@ -61,9 +61,12 @@ argument_specs:
       packages_apt_pins:
         description: >-
           APT preferences pins, keyed by package name. Each value is a dict with
-          'version' (required, glob accepted, e.g. "1.2.0*") and optional
-          'priority' (defaults 1001 to force-downgrade if a higher version is
-          installed). Written to /etc/apt/preferences.d/<package> before the
-          system upgrade task.
+          either 'version' (glob accepted, e.g. "1.2.0*") or 'release' (a suite
+          codename, e.g. trixie-backports, for a package that follows another
+          release) and optional 'priority'. The default is 1001 for a version
+          pin, which downgrades a higher installed version, and 500 for a
+          release pin, which puts that release level with the distribution's
+          own so the newer version wins. Written to
+          /etc/apt/preferences.d/<package> before the system upgrade task.
         type: dict
         default: {}

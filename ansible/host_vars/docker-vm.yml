@@ -1,0 +1,64 @@
+---
+# yaml-language-server: $schema=../schemas/host.schema.json
+
+# Docker compose host: consumes the fileserver's NFS exports over the storage
+# bridge through host-level automounts (bind the paths into containers;
+# databases stay on /data). docker-vm-dev.yml is a symlink.
+
+users_list:
+  - name: pggm95
+    group: pggm95
+    uid: 1000
+    gid: 1000
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+# Containers reach a device node or the Docker socket through the numeric group
+# ID, never the name, and Debian assigns both IDs when the groups are created.
+# Fixed here so compose files can name them: render owns /dev/dri/renderD*,
+# docker owns /run/docker.sock. Declared before the docker role installs the
+# package, which then uses the existing group.
+users_groups:
+  - { name: render, gid: 444, system: true }
+  - { name: docker, gid: 445, system: true }
+
+packages_install_sets: [base, shell, network]
+
+net_dns_configure: true
+net_dns_mode: dhcp
+
+dotfiles_enabled: true
+dotfiles_components: [bash, nano]
+
+unattended_upgrades_mode: disabled
+
+# The cloud image's kernel flavour has no DRM drivers at all, so the GPU needs the full one. Backports for both: the xe driver and its firmware move together.
+# A release pin puts backports level with stable for these packages only, so the newer version wins and later upgrades follow backports.
+# linux-base is installed already and the kernel needs the newer one;
+# apt does not upgrade an installed package to a release it ranks lower just to satisfy a dependency.
+packages_apt_pins:
+  linux-image-amd64: { release: trixie-backports }
+  linux-base: { release: trixie-backports }
+  firmware-intel-graphics: { release: trixie-backports }
+
+kernel_package: linux-image-amd64
+kernel_remove_packages: ["linux-image-cloud-amd64", "linux-image-*-cloud-amd64"]
+
+firmware_enabled: true
+firmware_families:
+  - intel-graphics
+
+docker_enabled: true
+docker_packages_hold: false
+docker_data_root: "/data/docker-data"
+docker_containerd_root: "/data/containerd"
+docker_live_restore: true
+docker_bridge_ip: "172.18.0.1/16"
+docker_default_address_pools:
+  - { base: "172.20.0.0/14", size: 24 }
+  - { base: "172.24.0.0/14", size: 24 }
+  - { base: "172.28.0.0/14", size: 24 }
+docker_log_max_size: "10m"
+docker_log_max_file: "3"
+docker_log_driver: json-file

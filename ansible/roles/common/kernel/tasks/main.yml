@@ -1,0 +1,146 @@
+---
+# Install, boot, then clean up, in that order: nothing is removed before the
+# declared kernel is the one running.
+
+- name: Kernel | Validate configuration
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+      - kernel_package | length > 0
+    fail_msg: >-
+      The kernel role installs a kernel metapackage through apt and needs
+      kernel_package set on a Debian or Ubuntu host (got: package
+      '{{ kernel_package }}' on {{ ansible_facts['distribution'] }}).
+    success_msg: "Validated: {{ kernel_package }}"
+    quiet: true
+
+- name: Kernel | Install the declared kernel
+  ansible.builtin.apt:
+    name: "{{ kernel_package }}"
+    state: present
+  register: __kernel_install
+
+# The metapackage depends on the versioned image; its name carries the kernel
+# release the host has to run. Empty when the package is not installed, which
+# is the case in a dry run on a fresh host.
+- name: Kernel | Read the image the declared kernel provides
+  ansible.builtin.command:
+    argv: ["dpkg-query", "-W", "-f", "${Depends}", "{{ kernel_package }}"]
+  register: __kernel_depends
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# The flavour is the release without its leading version: deb13-amd64,
+# deb13-cloud-amd64, generic. A newer build of the same flavour that waits for
+# a reboot is normal; another flavour is not the kernel that was declared.
+- name: Kernel | Resolve the target release
+  ansible.builtin.set_fact:
+    __kernel_target: "{{ __kernel_depends.stdout | regex_search('linux-image-([^ ,(]+)', '\\1') | default([''], true) | first }}"
+
+- name: Kernel | Report the pending kernel switch (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }};
+      {{ kernel_package }} would be installed and booted
+  when:
+    - ansible_check_mode
+    - __kernel_install is changed
+
+# Only right after this run installed the kernel. A host that is merely up on
+# another kernel is not rebooted behind the operator's back; the assertion
+# below stops the play instead.
+- name: Kernel | Reboot into the declared kernel
+  ansible.builtin.reboot:
+    msg: "Rebooting into {{ __kernel_target }}"
+    reboot_timeout: "{{ kernel_reboot_timeout }}"
+    post_reboot_delay: 10
+  when:
+    - not ansible_check_mode
+    - __kernel_install is changed
+    - ansible_facts['kernel'] != __kernel_target
+
+- name: Kernel | Refresh facts after the reboot
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", "kernel"]
+  when: not ansible_check_mode
+
+- name: Kernel | Compare the running kernel with the declared one
+  ansible.builtin.set_fact:
+    __kernel_flavour_running: "{{ ansible_facts['kernel'] | regex_replace(__kernel_version_prefix, '') }}"
+    __kernel_flavour_target: "{{ __kernel_target | regex_replace(__kernel_version_prefix, '') }}"
+  vars:
+    __kernel_version_prefix: '^[0-9][0-9.]*(-[0-9]+)?[+-]?'
+
+- name: Kernel | Assert the declared kernel flavour is running
+  ansible.builtin.assert:
+    that:
+      - __kernel_target | length > 0
+      - __kernel_flavour_running == __kernel_flavour_target
+    fail_msg: >-
+      {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }}, not the
+      {{ kernel_package }} kernel ({{ __kernel_target | default('not installed', true) }}){{
+      ' even after the reboot' if __kernel_install is changed else
+      ', and this run installed nothing, so it did not reboot the host' }}.
+      Check the boot loader's default entry, reboot into it deliberately and
+      run again.
+    success_msg: "Running {{ ansible_facts['kernel'] }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Kernel | Report a newer build waiting for a reboot
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }};
+      {{ __kernel_target }} is installed and takes effect at the next reboot
+  when:
+    - not ansible_check_mode
+    - __kernel_flavour_running == __kernel_flavour_target
+    - ansible_facts['kernel'] != __kernel_target
+
+# dpkg-query expands glob patterns itself and also matches names it merely
+# knows about, so the status travels with each name and only installed
+# packages are kept. argv, because a quoted "\n" in cmd reaches dpkg-query as
+# two characters.
+- name: Kernel | Resolve the packages to remove
+  ansible.builtin.command:
+    argv: "{{ ['dpkg-query', '-W', '-f', '${db:Status-Status} ${Package}\n'] + kernel_remove_packages }}"
+  register: __kernel_remove_query
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: kernel_remove_packages | length > 0
+
+- name: Kernel | List the installed packages to remove
+  ansible.builtin.set_fact:
+    __kernel_remove: >-
+      {{ __kernel_remove_query.stdout_lines | default([]) | select('match', '^installed ')
+         | map('regex_replace', '^installed ', '') | unique | list }}
+
+# Everything below runs only once the declared flavour is the running one, so
+# a dry run on a fresh host and a host that still waits for its reboot keep
+# the kernel they boot from.
+- name: Kernel | Refuse to remove the running or the declared kernel
+  ansible.builtin.assert:
+    that:
+      - ('linux-image-' ~ ansible_facts['kernel']) not in __kernel_remove
+      - ('linux-image-' ~ __kernel_target) not in __kernel_remove
+      - kernel_package not in __kernel_remove
+    fail_msg: >-
+      kernel_remove_packages matches the kernel this host runs or the one it
+      declares (running {{ ansible_facts['kernel'] }}, declared {{ kernel_package }},
+      matched: {{ __kernel_remove | join(', ') }}). Narrow the patterns.
+    success_msg: "Removable: {{ __kernel_remove | join(', ') | default('nothing', true) }}"
+    quiet: true
+  when:
+    - __kernel_remove | length > 0
+    - __kernel_flavour_running == __kernel_flavour_target
+
+- name: Kernel | Remove the declared packages
+  ansible.builtin.apt:
+    name: "{{ __kernel_remove }}"
+    state: absent
+    purge: true
+  when:
+    - __kernel_remove | length > 0
+    - __kernel_flavour_running == __kernel_flavour_target

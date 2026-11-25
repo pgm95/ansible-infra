@@ -1,0 +1,28 @@
+---
+argument_specs:
+  main:
+    short_description: Install a declared kernel and boot it
+    description:
+      - Installs a kernel metapackage; apt preferences decide its release
+      - Reboots only in the run that installed it; a host that is merely up on
+        a kernel of another flavour stops the play instead
+      - Removes declared kernel packages once the declared kernel runs, never
+        the running one
+      - Installs, never upgrades; an installed package is left as it is
+
+    options:
+      kernel_package:
+        description: Kernel metapackage to install and boot; empty leaves the kernel unmanaged
+        type: str
+        default: ""
+      kernel_remove_packages:
+        description: |
+          Package names or dpkg glob patterns removed once the declared kernel
+          runs (the image's own kernel flavour, for example).
+        type: list
+        elements: str
+        default: []
+      kernel_reboot_timeout:
+        description: Seconds to wait for the guest after the kernel reboot
+        type: int
+        default: 600

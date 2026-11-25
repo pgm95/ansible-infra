@@ -39,6 +39,11 @@ variable "storage_addr_fileserver" {
   type        = string
 }
 
+variable "storage_addr_docker" {
+  description = "Docker VM address on the storage bridge (CIDR)"
+  type        = string
+}
+
 variable "fileserver_hostid" {
   description = "ZFS hostid of the storage VM, 8 hex digits. Written at first boot so a rebuilt VM imports its pool without -f"
   type        = string

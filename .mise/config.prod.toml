@@ -15,6 +15,7 @@ PVE_NODE_NAME = "nas"
 # Addresses mirror the hosts' LAN octets; the hostid is identity, not a secret.
 STORAGE_ADDR_PVE = "172.17.17.11/24"
 STORAGE_ADDR_FILESERVER = "172.17.17.100/24"
+STORAGE_ADDR_DOCKER = "172.17.17.105/24"
 FILESERVER_HOSTID = "f11e5e01"
 
 # Terraform
@@ -24,4 +25,5 @@ TF_VAR_pve_host_addr = "{{ env.PVE_HOST_ADDR }}"
 PROXMOX_VE_ENDPOINT = "https://{{ env.PVE_HOST_ADDR }}:8006/"
 TF_VAR_storage_addr_pve = "{{ env.STORAGE_ADDR_PVE }}"
 TF_VAR_storage_addr_fileserver = "{{ env.STORAGE_ADDR_FILESERVER }}"
+TF_VAR_storage_addr_docker = "{{ env.STORAGE_ADDR_DOCKER }}"
 TF_VAR_fileserver_hostid = "{{ env.FILESERVER_HOSTID }}"

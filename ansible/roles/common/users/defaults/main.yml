@@ -31,6 +31,18 @@ users_list: [] # (list) User definitions with properties:
 #   - ssh_keys: (boolean, optional) Deploy SSH keys (default: false)
 
 # ============================================================================
+# Groups
+# ============================================================================
+# For a group whose numeric ID has to be known outside the host: a container
+# reaches a device node through the ID, never the name, and the distribution
+# assigns the ID of most system groups at creation time.
+
+users_groups: [] # (list) Groups to ensure, with properties:
+#   - name: (string, required) Group name
+#   - gid: (integer, optional) Group ID; an existing group is moved to it
+#   - system: (boolean, optional) System group (default: false)
+
+# ============================================================================
 # Sudo Configuration
 # ============================================================================
 

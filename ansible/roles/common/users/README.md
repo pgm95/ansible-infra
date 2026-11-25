@@ -250,6 +250,15 @@ users_list:
 
 User added to all specified groups (groups must exist or be created by other roles).
 
+### Declared Groups
+
+```yaml
+users_groups:
+  - { name: render, gid: 444, system: true }
+```
+
+Ensures a group with a fixed ID, independent of any user. Meant for groups that own device nodes containers reach by numeric ID, where the distribution would otherwise pick the ID at creation time. An existing group is moved to the declared ID, udev rules are reloaded and device ownership is re-applied in the same run. An ID another group already holds fails the play. Files on disk owned by the old ID are not changed.
+
 ## System Users
 
 For service accounts:

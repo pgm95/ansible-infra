@@ -4,7 +4,6 @@
 # Storage VM: owns the sata pool (JMB585 passed through in prod, a virtual disk on the dev twin)
 # Stateless: everything here plus the secrets rebuilds it; the pool carries the data, the PBS datastore and the NFS client-recovery DB.
 
-
 system_timezone: America/Chicago # Same zone as the hypervisor
 
 unattended_upgrades_mode: enabled
@@ -46,10 +45,13 @@ pbs_datastores:
   - name: pve
     path: /sata/proxmox/pbs
     comment: PVE guest backups
-    gc_schedule: "sat 04:00" # weekly, after the nightly job
-    verify_new: true
+    # Verify and garbage collection read the whole store from the same disks the 03:00 backups write to
+    # and the NFS clients read from, so both run after the backup window instead of inside it.
+    # A new snapshot is verified by the daily job the same morning, not right after it lands.
+    gc_schedule: "sat 07:00" # weekly, after that morning's verify
+    verify_new: false
     prune: { schedule: "daily", keep_last: 3, keep_weekly: 2 }
-    verify: { schedule: "sun 05:00", outdated_after: 30, ignore_verified: true }
+    verify: { schedule: "05:30", outdated_after: 30, ignore_verified: true }
 pbs_users:
   - userid: pve@pbs
     password: "{{ lookup('env', 'FILESERVER_PBS_PASSWORD') }}"
@@ -84,10 +86,11 @@ pbs_notification_matchers:
       match-severity: [info]
       comment: Route all notifications to iCloud
 
-## ZFS. The ARC follows the VM size (3/8 of RAM, floor at half of that)
+## ZFS. The ARC follows the VM size (2/3 of RAM, floor at half of that): 16 GiB of the 24 on prod,
+## and the dev twin, which shares this file, scales down by itself
 zfs_hostid: "{{ lookup('env', 'FILESERVER_HOSTID') }}"
-zfs_arc_max_gib: "{{ (ansible_facts['memtotal_mb'] * 3 / 8 / 1024) | round | int }}"
-zfs_arc_min_gib: "{{ (ansible_facts['memtotal_mb'] * 3 / 16 / 1024) | round | int }}"
+zfs_arc_max_gib: "{{ (ansible_facts['memtotal_mb'] * 2 / 3 / 1024) | round | int }}"
+zfs_arc_min_gib: "{{ (ansible_facts['memtotal_mb'] / 3 / 1024) | round | int }}"
 zfs_import_pools: [sata]
 zfs_pool_compatibility: { sata: openzfs-2.3 }
 zfs_shares_off: true # Sharing belongs to the nfs and samba roles

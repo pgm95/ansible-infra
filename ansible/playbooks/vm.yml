@@ -57,11 +57,15 @@
   roles:
     - role: common/users
       tags: [users]
-      when: (users_list | default([]) | length > 0) or (users_root_password | default('') | length > 0)
+      when: (users_list | default([]) | length > 0) or (users_groups | default([]) | length > 0) or (users_root_password | default('') | length > 0)
     - role: common/ssh
       tags: [ssh]
     - role: common/packages
       tags: [packages]
+    # Before firmware: a driver the image's kernel does not have cannot bind, whatever firmware is installed.
+    - role: common/kernel
+      tags: [kernel]
+      when: kernel_package | length > 0
     - role: common/unattended_upgrades
       tags: [unattended_upgrades]
       when: unattended_upgrades_mode != 'unmanaged'
