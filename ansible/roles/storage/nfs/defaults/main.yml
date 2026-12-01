@@ -32,6 +32,12 @@ nfs_exports: [] # (list) {path, clients, options, fsid}. clients are addresses o
 # (rw, all_squash, anonuid) are site policy and belong in the inventory.
 nfs_export_default_options: [] # (list) Options every export gets before its own
 nfs_required_mounts: [] # (list) Mountpoints nfs-server waits for; defaults to the export paths
+# nfsd grants delegations through kernel file leases, and the only switch for
+# them on every kernel is fs.leases-enable, which is host-wide: false turns
+# file leases off for every program on the host, not only nfsd. true leaves
+# the kernel as it ships. A delegation granted before the switch stays valid
+# until the client returns it.
+nfs_delegations_enabled: true # (boolean) false disables file leases (fs.leases-enable=0), so nfsd grants no delegations
 
 # ============================================================================
 # Client

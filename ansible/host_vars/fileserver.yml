@@ -187,6 +187,10 @@ nfs_threads: 16
 nfs_listen_address: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
 nfs_cld_storagedir: /sata/system/nfs
 # Every client is squashed to the data owner (same uid Samba serves as): files born over either protocol look the same on the pool.
+# No delegations: with a delegated timestamp nfsd ignores a modification time a client sets backwards and stamps
+# the return time instead, so anything that writes a file and then restores its date (Syncthing, rsync -t, cp -p,
+# tar -x) loses it. Open upstream and in Proxmox bug 7621; remove once the server runs a kernel with the fix.
+nfs_delegations_enabled: false
 nfs_export_default_options: [rw, sync, no_subtree_check, all_squash, anonuid=1000, anongid=1000]
 nfs_exports:
   - { path: /sata/media, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1001 }

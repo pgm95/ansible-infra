@@ -1548,6 +1548,10 @@
       },
       "description": "Mountpoints the server waits for"
     },
+    "nfs_delegations_enabled": {
+      "type": "boolean",
+      "description": "false disables file leases host-wide (fs.leases-enable=0) so nfsd grants no delegations"
+    },
     "nfs_mounts": {
       "type": "array",
       "items": {

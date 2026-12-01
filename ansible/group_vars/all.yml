@@ -278,6 +278,7 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 # nfs_exports: []                    # (list) {path, clients, options, fsid}
 # nfs_export_default_options: []     # (list) Options every export gets first (rw, squash, anonuid: inventory policy)
 # nfs_required_mounts: []            # (list) Mountpoints the server waits for (default: export paths)
+# nfs_delegations_enabled: true      # (boolean) false disables file leases host-wide so nfsd grants no delegations
 # nfs_mounts: []                     # (list) Client automounts {src, path, options}
 # nfs_mount_default_options: ""      # (string) Options for client mounts without their own (empty = system defaults)
 

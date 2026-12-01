@@ -65,6 +65,13 @@ argument_specs:
         type: list
         elements: str
         default: []
+      nfs_delegations_enabled:
+        description: |
+          false sets fs.leases-enable=0 so nfsd grants no delegations. The
+          sysctl is host-wide and turns file leases off for every program.
+          true leaves the kernel default and removes the override.
+        type: bool
+        default: true
       nfs_mounts:
         description: Client automounts
         type: list

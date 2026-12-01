@@ -112,6 +112,24 @@
     backup: true
   notify: NFS | Re-export
 
+# Before nfsd starts, so a fresh server never grants one. systemd-sysctl
+# applies the file at boot, ahead of nfs-server.
+- name: NFS | Disable file leases so nfsd grants no delegations
+  ansible.posix.sysctl:
+    name: fs.leases-enable
+    value: "0"
+    sysctl_file: /etc/sysctl.d/90-ansible-nfs.conf
+    sysctl_set: true
+    state: present
+  when: not nfs_delegations_enabled
+
+- name: NFS | Remove the file lease override where delegations are wanted
+  ansible.builtin.file:
+    path: /etc/sysctl.d/90-ansible-nfs.conf
+    state: absent
+  when: nfs_delegations_enabled
+  notify: NFS | Restore file leases
+
 - name: NFS | Enable and start the server
   ansible.builtin.systemd_service:
     name: "{{ item }}"
@@ -135,6 +153,7 @@
         - systemctl is-active nfs-server.service
         - cat /proc/fs/nfsd/versions
         - exportfs -v
+        - cat /proc/sys/fs/leases-enable
       register: __nfs_state
       changed_when: false
       failed_when: false
@@ -150,10 +169,12 @@
           - "'-4.0' in __nfs_state.results[1].stdout"
           - "'-4.1' in __nfs_state.results[1].stdout"
           - nfs_exports | map(attribute='path') | difference(__nfs_exported) | length == 0
+          - nfs_delegations_enabled or __nfs_state.results[3].stdout == '0'
         fail_msg: >-
           nfs-server is {{ __nfs_state.results[0].stdout }} with versions
-          '{{ __nfs_state.results[1].stdout }}' and exports
-          {{ __nfs_exported | join(', ') | default('none', true) }}. An inactive
+          '{{ __nfs_state.results[1].stdout }}', exports
+          {{ __nfs_exported | join(', ') | default('none', true) }} and
+          fs.leases-enable {{ __nfs_state.results[3].stdout }}. An inactive
           server usually means a dataset gate failed: check that every exported
           path is a live mountpoint (systemctl status nfs-server).
         success_msg: "nfsd active, NFSv4.2 only, {{ __nfs_exported | length }} export(s)"
