@@ -1,67 +1,81 @@
 ---
-# ============================================================================
-# smartd Role
-# ============================================================================
-
-- name: Smartd | Validate configuration
+- name: Smartd | Validate the ATA command timeout
   ansible.builtin.assert:
-    that:
-      - smartd_ata_timeout | int >= 0
-      - smartd_mail_to | length == 0 or smartd_devicescan_options | length > 0
+    that: smartd_ata_timeout is none or smartd_ata_timeout | int > 0
     fail_msg: >-
-      Invalid smartd configuration. smartd_ata_timeout must not be negative
-      (got: {{ smartd_ata_timeout }}), and smartd_mail_to needs
-      smartd_devicescan_options, because the recipient is written on the
-      managed DEVICESCAN line (got: '{{ smartd_devicescan_options }}').
-    success_msg: "Validated: smartd configuration"
+      smartd_ata_timeout must be a positive number of seconds (got:
+      {{ smartd_ata_timeout }}). Leave it unset to write no rule.
+    quiet: true
+
+- name: Smartd | Validate that a recipient has a line to go on
+  ansible.builtin.assert:
+    that: smartd_mail_to is none or smartd_devicescan_options is not none
+    fail_msg: >-
+      smartd_mail_to ({{ smartd_mail_to }}) needs smartd_devicescan_options:
+      the recipient is written on the DEVICESCAN line the role manages.
     quiet: true
 
 - name: Smartd | Install smartmontools
   ansible.builtin.apt:
     name: smartmontools
     state: present
+    install_recommends: false
   register: __smartd_pkg
-
-# smartd hands a warning to the packaged runner, whose mail script calls
-# /usr/bin/mail and fails without it; the only trace would be a syslog line.
-- name: Smartd | Install the mail command the warning script calls
-  ansible.builtin.apt:
-    name: bsd-mailx
-    state: present
-  when: smartd_mail_to | length > 0
 
 - name: Smartd | Record whether the unit exists
   ansible.builtin.set_fact:
     _smartd_unit_present: "{{ not (ansible_check_mode and __smartd_pkg is changed) }}"
 
-# The Proxmox build of the package refuses to start in a VM. A VM with a
-# passed-through controller owns real disks, so the condition is cleared.
+# smartd hands a warning to the packaged runner, whose mail script calls
+# /usr/bin/mail. Without it the warning is lost and the only trace is a line
+# in the journal. A dry run on a fresh host may see it missing because the
+# package that brings it is not installed yet.
+- name: Smartd | Look for the mail command
+  ansible.builtin.stat:
+    path: /usr/bin/mail
+  register: __smartd_mail
+  when: smartd_mail_to is not none
+
+- name: Smartd | Assert a mail command exists for the recipient
+  ansible.builtin.assert:
+    that: __smartd_mail.stat.exists
+    fail_msg: >-
+      smartd_mail_to is {{ smartd_mail_to }} and /usr/bin/mail does not exist,
+      so smartd's warnings would be lost. Declare a package that provides it
+      (bsd-mailx, mailutils) with the host's packages.
+    quiet: true
+  when: smartd_mail_to is not none
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # The unit is smartmontools.service; smartd.service is only an alias that
 # exists while the unit is enabled.
-- name: Smartd | Ensure the unit drop-in directory exists
-  ansible.builtin.file:
-    path: /etc/systemd/system/smartmontools.service.d
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+- name: Smartd | Let the daemon start on a guest
+  when: ansible_facts['virtualization_role'] == 'guest'
+  block:
+    - name: Smartd | Ensure the unit drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/smartmontools.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
 
-- name: Smartd | Allow the daemon inside a virtual machine
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/smartmontools.service.d/virtualization.conf
-    content: |
-      # Managed by Ansible - storage/smartd role
-      # The disks behind a passed-through controller are real.
-      [Unit]
-      ConditionVirtualization=
-    owner: root
-    group: root
-    mode: "0644"
-    backup: true
-  notify: Smartd | Reload systemd
+    - name: Smartd | Clear the packaged virtualization condition
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/smartmontools.service.d/virtualization.conf
+        content: |
+          # Managed by Ansible - storage/smartd role
+          # The disks behind a passed-through controller are real.
+          [Unit]
+          ConditionVirtualization=
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Smartd | Reload systemd
 
-# Only when directives are declared: without them the packaged file stays as
-# it is, including one this role wrote earlier.
+# smartd parses the file and then looks for disks. Exit status 2 is a syntax
+# error, and its message is passed on; any other status means the file parsed,
+# whatever it found to watch.
 - name: Smartd | Deploy smartd.conf
   ansible.builtin.copy:
     dest: /etc/smartd.conf
@@ -69,14 +83,17 @@
       # Managed by Ansible - storage/smartd role
       # Every SMART-capable disk the daemon finds, same directives for all.
       DEVICESCAN {{ smartd_devicescan_options }}
-      {%- if smartd_mail_to | length > 0 %} -m {{ smartd_mail_to }} -M exec /usr/share/smartmontools/smartd-runner{% endif %}
+      {%- if smartd_mail_to is not none %} -m {{ smartd_mail_to }} -M exec /usr/share/smartmontools/smartd-runner{% endif %}
 
     owner: root
     group: root
     mode: "0644"
     backup: true
+    validate: >-
+      sh -c 'out=$(smartd -q showtests -c %s 2>&1); test $? -ne 2 && exit 0;
+      echo "$out" | grep -E "Directive|syntax" >&2; exit 1'
   notify: Smartd | Restart smartd
-  when: smartd_devicescan_options | length > 0
+  when: smartd_devicescan_options is not none
 
 - name: Smartd | Deploy the ATA command timeout rule
   ansible.builtin.copy:
@@ -90,20 +107,9 @@
     owner: root
     group: root
     mode: "0644"
-    backup: true
   notify: Smartd | Apply udev rules
-  when: smartd_ata_timeout | int > 0
+  when: smartd_ata_timeout is not none
 
-- name: Smartd | Remove the ATA command timeout rule
-  ansible.builtin.file:
-    path: /etc/udev/rules.d/61-ansible-ata-timeout.rules
-    state: absent
-  notify: Smartd | Apply udev rules
-  when: smartd_ata_timeout | int == 0
-
-# smartd exits when it finds nothing to monitor; on a host with virtual disks
-# only, the unit would sit failed. Probe first and run the daemon only where
-# it has work.
 - name: Smartd | Probe for SMART-capable disks
   ansible.builtin.shell:
     cmd: |
@@ -140,11 +146,33 @@
     state: "{{ 'started' if _smartd_capable else 'stopped' }}"
   when: _smartd_unit_present
 
-- name: Smartd | Verify monitored disks and timeouts
-  when:
-    - not ansible_check_mode
-    - _smartd_capable
+# Read-only, so a dry run compares too. There a difference is what the run
+# would change, and is reported without stopping the play.
+- name: Smartd | Verify the daemon and the timeouts
+  when: _smartd_capable
   block:
+    - name: Smartd | Read the daemon state
+      ansible.builtin.command:
+        argv: ["systemctl", "is-active", "smartmontools.service"]
+      register: __smartd_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # A unit whose start condition fails is skipped without an error, so the
+    # start task above cannot tell.
+    - name: Smartd | Assert the daemon runs
+      ansible.builtin.assert:
+        that: __smartd_active.stdout == 'active'
+        fail_msg: >-
+          smartmontools is {{ __smartd_active.stdout }} although the host has
+          SMART-capable disks ({{ _smartd_disks | join(', ') }}). Check
+          systemctl status smartmontools: a start condition that failed, or a
+          smartd.conf the daemon rejects.
+        success_msg: "smartd watching {{ _smartd_disks | join(', ') }}"
+        quiet: true
+      ignore_errors: "{{ ansible_check_mode }}"
+
     - name: Smartd | Read the command timeout of ATA disks
       ansible.builtin.shell:
         cmd: |
@@ -157,16 +185,19 @@
         executable: /bin/bash
       register: __smartd_timeouts
       changed_when: false
+      check_mode: false
+      when: smartd_ata_timeout is not none
 
     - name: Smartd | Assert ATA disks carry the declared timeout
       ansible.builtin.assert:
-        that:
-          - smartd_ata_timeout | int == 0 or __smartd_wrong | length == 0
+        that: __smartd_wrong | length == 0
+        fail_msg: >-
+          ATA disks without the declared command timeout of
+          {{ smartd_ata_timeout }} (got: {{ __smartd_timeouts.stdout_lines | join(', ') }}).
+          Check the udev rule and run udevadm trigger.
+        success_msg: "ATA timeouts {{ __smartd_timeouts.stdout_lines | join(', ') | default('n/a', true) }}"
+        quiet: true
       vars:
         __smartd_wrong: "{{ __smartd_timeouts.stdout_lines | map('split') | map('last') | reject('equalto', smartd_ata_timeout | string) | list }}"
-        fail_msg: >-
-          Some ATA disks do not carry the declared command timeout
-          ({{ __smartd_timeouts.stdout_lines | join(', ') }}, want
-          {{ smartd_ata_timeout }}). Check the udev rule and udevadm trigger.
-        success_msg: "smartd watching {{ _smartd_disks | join(', ') }}; ATA timeouts {{ __smartd_timeouts.stdout_lines | join(', ') | default('n/a', true) }}"
-        quiet: true
+      when: smartd_ata_timeout is not none
+      ignore_errors: "{{ ansible_check_mode }}"

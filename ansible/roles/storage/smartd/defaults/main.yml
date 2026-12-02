@@ -1,17 +1,5 @@
 ---
-# ============================================================================
-# smartd Role - User-Configurable Variables
-# ============================================================================
-# Purpose: SMART monitoring of the disks a host actually owns. A guest with a
-# passed-through controller sees real disks and runs the self-tests; a dev
-# twin with virtual disks finds nothing SMART-capable and leaves the daemon
-# stopped rather than failing. Mail is opt-in: with a recipient the role
-# installs the mail command the warning script calls; delivery beyond that is
-# the host's MTA. Without a recipient the findings stay in the journal.
-
-smartd_enabled: false # (boolean) Manage smartmontools on this host
-smartd_devicescan_options: "" # (string) Directives after DEVICESCAN in smartd.conf (attributes, self-test schedule,
-                              # temperature limits). Empty leaves the packaged smartd.conf alone
-smartd_mail_to: "" # (string) Recipient for smartd alerts, appended to the managed DEVICESCAN line (installs bsd-mailx); empty keeps alerts in the journal
-smartd_ata_timeout: 0 # (integer) SCSI command timeout in seconds for ATA disks; 0 leaves the kernel default (30 s).
-                      # Drives without SCT ERC can take longer than 30 s on a bad sector, and the kernel would otherwise reset the link
+smartd_enabled: false
+smartd_devicescan_options: null
+smartd_mail_to: null
+smartd_ata_timeout: null

@@ -1614,20 +1614,28 @@
     },
     "smartd_enabled": {
       "type": "boolean",
-      "description": "SMART monitoring of locally owned disks"
+      "description": "Whether a play applies the smartd role to the host"
     },
     "smartd_devicescan_options": {
-      "type": "string",
-      "description": "DEVICESCAN directives (empty leaves the packaged smartd.conf alone)"
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Directives written after DEVICESCAN in smartd.conf"
     },
     "smartd_mail_to": {
-      "type": "string",
-      "description": "smartd alert recipient, installs bsd-mailx (empty = journal only)"
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Recipient of smartd's warnings; needs a mail command on the host"
     },
     "smartd_ata_timeout": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "SCSI command timeout for ATA disks in seconds (0 = default)"
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "SCSI command timeout of ATA disks in seconds"
     },
     "nfs_exports": {
       "type": "array",

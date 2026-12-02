@@ -1,29 +1,57 @@
 ---
-# Run: ansible-doc -t role roles/storage/smartd
-
 argument_specs:
   main:
-    short_description: SMART monitoring for locally owned disks
+    short_description: SMART monitoring of the disks a host owns
     description:
-      - Installs smartmontools, writes a DEVICESCAN smartd.conf, allows the
-        daemon inside a VM (the Proxmox package ships ConditionVirtualization=no),
-        raises the command timeout of ATA disks, and runs the daemon only when a
-        SMART-capable disk exists
+      - Installs smartmontools, without its recommended packages, and runs
+        smartd where the host has a SMART-capable disk. Invoking the role does
+        that by itself, so a play calls it under smartd_enabled.
+      - A host without such a disk, a guest on virtual disks for one, is not a
+        failure. smartd exits when it has nothing to watch and its unit would
+        sit failed, so the role stops and disables it there and leaves a
+        notice after the recap.
+      - The packaged unit refuses to start in a virtual machine. A guest with a
+        passed-through controller owns real disks, so on a guest the role
+        clears that condition with a drop-in. It reads this from the host's
+        facts; a physical host is not touched.
+      - It owns /etc/smartd.conf whole when directives are declared, because
+        smartd reads one file and has no drop-in directory. smartd checks the
+        new file before it replaces the old one, so a directive it does not
+        know fails the run. A self-test schedule is a regular expression that
+        smartd cannot check.
+      - The role installs no mail program. A recipient needs a mail command on
+        the host, and the role refuses to run without one.
+      - Where disks were found, it verifies afterwards that the daemon runs and
+        that ATA disks carry the declared command timeout.
+      - No phase tags. The role runs or is skipped as a whole with the smartd
+        tag.
 
     options:
       smartd_enabled:
-        description: Manage smartmontools on this host
+        description: Whether a play applies this role to the host. The caller
+          reads it; the role does not.
         type: bool
         default: false
       smartd_devicescan_options:
-        description: Directives after DEVICESCAN in smartd.conf; empty leaves the packaged file alone
+        description: Directives written after DEVICESCAN in smartd.conf, as
+          one string in smartd's own syntax, applied to every disk the daemon
+          finds. Unset leaves smartd.conf as it is.
         type: str
-        default: ""
       smartd_mail_to:
-        description: Alert recipient, which also installs the mail command the warning script calls; empty keeps alerts in the journal
+        description:
+          - Recipient of smartd's warnings, added to the DEVICESCAN line
+            together with the packaged runner that sends them. Needs
+            smartd_devicescan_options. Unset adds neither, and warnings stay
+            in the journal.
+          - The runner calls /usr/bin/mail. Which package provides it is the
+            host's choice, declared with its other packages.
         type: str
-        default: ""
       smartd_ata_timeout:
-        description: SCSI command timeout for ATA disks in seconds, 0 to leave the default
+        description:
+          - SCSI command timeout of ATA disks in seconds, set by a udev rule
+            and applied at once. Unset writes no rule and leaves one written
+            earlier in place; going back to the kernel's value means declaring
+            it.
+          - A disk without SCT ERC can spend longer than the kernel's 30
+            seconds on a bad sector, which ends in a link reset.
         type: int
-        default: 0
