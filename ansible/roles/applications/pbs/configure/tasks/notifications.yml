@@ -1,37 +1,32 @@
 ---
-# Notification targets and matchers are declared data: each entry is created
-# when absent and brought back to its declared options when it drifts. Only
-# the options an entry lists are managed; an option set to null is removed,
-# anything else is left as the product has it. Nothing is ever deleted, and an
-# object that is not declared (the built-in target and matcher included) is
-# not touched. `enabled` maps to the API's `disable` flag.
+# Notification targets and matchers are declared objects: each is created when
+# absent and brought back to its declared options when it differs. Only the
+# options an entry lists are managed, and an option is removed only when the
+# entry lists it under absent. Nothing is ever deleted, and an object that is
+# not declared (the built-in target and matcher included) is not touched.
+# `enabled` maps to the API's `disable` flag and is applied only when declared.
 #
 # Secrets cannot be read back, so a short hash of them travels in the object's
-# comment: a rotated secret shows up as drift with no version to bump. Fine
-# for long random secrets; do not reuse the pattern for weak ones.
+# comment and a rotated secret shows as a change.
 
-- name: PBS | Validate notification declarations
+- name: PBS | Validate the names of notification objects
   ansible.builtin.assert:
     that:
-      - pbs_notification_targets | rejectattr('name', 'defined') | list | length == 0
-      - pbs_notification_targets | rejectattr('type', 'defined') | list | length == 0
-      - pbs_notification_targets | map(attribute='type') | difference(['sendmail', 'smtp', 'gotify', 'webhook']) | length == 0
       - pbs_notification_targets | map(attribute='name') | unique | length == pbs_notification_targets | length
-      - pbs_notification_matchers | rejectattr('name', 'defined') | list | length == 0
       - pbs_notification_matchers | map(attribute='name') | unique | length == pbs_notification_matchers | length
-      - >-
-        pbs_notification_targets | selectattr('secrets', 'defined') | map(attribute='secrets')
-        | map('dict2items') | flatten | rejectattr('value') | list | length == 0
     fail_msg: >-
-      Invalid notification declarations. Every target needs a unique name and a
-      type of sendmail, smtp, gotify or webhook (got:
-      {{ pbs_notification_targets | map(attribute='name', default='unnamed') | list }}),
-      every matcher a unique name (got:
-      {{ pbs_notification_matchers | map(attribute='name', default='unnamed') | list }}),
-      and a declared secret must not be empty; check the secrets backend.
-    success_msg: >-
-      Validated: {{ pbs_notification_targets | length }} target(s),
-      {{ pbs_notification_matchers | length }} matcher(s)
+      Two notification targets or two matchers carry the same name (targets:
+      {{ pbs_notification_targets | map(attribute='name') | list }}, matchers:
+      {{ pbs_notification_matchers | map(attribute='name') | list }}).
+    quiet: true
+
+- name: PBS | Validate the secrets of notification targets
+  ansible.builtin.assert:
+    that: >-
+      pbs_notification_targets | selectattr('secrets', 'defined') | map(attribute='secrets')
+      | map('dict2items') | flatten | rejectattr('value') | list | length == 0
+    fail_msg: >-
+      A notification target declares an empty secret; check the secrets.
     quiet: true
 
 - name: PBS | Read notification targets
@@ -67,15 +62,12 @@
     __pbs_comment: "{{ ((item.options | default({})).comment | default('', true) ~ ' (rev ' ~ __pbs_rev ~ ')') | trim }}"
     __pbs_wanted: >-
       {{ item.options | default({})
-         | combine({'disable': not (item.enabled | default(true) | bool)})
+         | combine({'disable': not (item.enabled | bool)} if item.enabled is defined else {})
          | combine({'comment': __pbs_comment} if __pbs_secrets | length > 0 else {}) }}
     __pbs_args: >-
       {%- set ns = namespace(args=[]) -%}
       {%- for key, value in __pbs_wanted.items() -%}
       {%-   if value is none -%}
-      {%-     if key in __pbs_live -%}
-      {%-       set ns.args = ns.args + ['--delete', key] -%}
-      {%-     endif -%}
       {%-   elif value is boolean -%}
       {%-     if (__pbs_live.get(key, false) | bool) != value -%}
       {%-       set ns.args = ns.args + ['--' ~ key, value | ternary('true', 'false')] -%}
@@ -91,6 +83,9 @@
       {%-       endfor -%}
       {%-     endif -%}
       {%-   endif -%}
+      {%- endfor -%}
+      {%- for key in item.absent | default([]) if key in __pbs_live -%}
+      {%-   set ns.args = ns.args + ['--delete', key] -%}
       {%- endfor -%}
       {{ ns.args | to_json }}
   ansible.builtin.set_fact:
@@ -107,14 +102,11 @@
     __pbs_live: "{{ _pbs_matchers_live | selectattr('name', 'equalto', item.name) | first | default({}) }}"
     __pbs_wanted: >-
       {{ item.options | default({})
-         | combine({'disable': not (item.enabled | default(true) | bool)}) }}
+         | combine({'disable': not (item.enabled | bool)} if item.enabled is defined else {}) }}
     __pbs_args: >-
       {%- set ns = namespace(args=[]) -%}
       {%- for key, value in __pbs_wanted.items() -%}
       {%-   if value is none -%}
-      {%-     if key in __pbs_live -%}
-      {%-       set ns.args = ns.args + ['--delete', key] -%}
-      {%-     endif -%}
       {%-   elif value is boolean -%}
       {%-     if (__pbs_live.get(key, false) | bool) != value -%}
       {%-       set ns.args = ns.args + ['--' ~ key, value | ternary('true', 'false')] -%}
@@ -131,6 +123,9 @@
       {%-     endif -%}
       {%-   endif -%}
       {%- endfor -%}
+      {%- for key in item.absent | default([]) if key in __pbs_live -%}
+      {%-   set ns.args = ns.args + ['--delete', key] -%}
+      {%- endfor -%}
       {{ ns.args | to_json }}
   ansible.builtin.set_fact:
     _pbs_matcher_changes: >-
@@ -140,12 +135,13 @@
   loop_control:
     label: "{{ item.name }}"
 
-- name: PBS | Report notification drift (check mode)
+- name: PBS | Report notification changes (check mode)
   ansible.builtin.debug:
     msg: >-
       Notification {{ item.kind }} {{ item.name }} would be
       {{ 'updated' if item.exists else 'created' }}:
-      {{ item.args | select('match', '^--') | unique | join(' ') }}
+      {{ item.args | join(' ') }}
+  changed_when: true
   loop: >-
     {{ (_pbs_target_changes | map('combine', {'kind': 'target'}) | list)
        + (_pbs_matcher_changes | map('combine', {'kind': 'matcher'}) | list) }}

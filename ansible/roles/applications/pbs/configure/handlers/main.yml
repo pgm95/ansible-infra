@@ -1,6 +1,4 @@
 ---
-# PBS role handlers
-
 - name: PBS | Reload systemd
   ansible.builtin.systemd_service:
     daemon_reload: true

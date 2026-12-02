@@ -43,18 +43,13 @@
         success_msg: "KVM guest"
         quiet: true
       tags: [always]
-    # PBS install phase before every role: it brings the Proxmox kernel (ZFS
-    # built in) and one reboot, which the zfs role needs. A role listed twice
-    # under roles: shares one set of parameters, so the phases are split
-    # between pre_tasks and post_tasks instead.
-    - name: Install Proxmox Backup Server and the Proxmox kernel
-      ansible.builtin.import_role:
-        name: applications/pbs
-        tasks_from: install
-      when: pbs_enabled
-      tags: [pbs]
 
   roles:
+    # First: it adds the Proxmox repository the packages role installs from,
+    # and brings the Proxmox kernel (ZFS built in) with one reboot.
+    - role: applications/pbs/install
+      tags: [pbs_install]
+      when: pbs_enabled
     - role: common/users
       tags: [users]
       when: (users_list | default([]) | length > 0) or (users_groups | default([]) | length > 0) or (users_root_password | default('') | length > 0)
@@ -103,12 +98,7 @@
     - role: network/firewall
       tags: [firewall]
       when: firewall_enabled
-
-  post_tasks:
-    # PBS config phase after the pool and its datasets exist.
-    - name: Configure Proxmox Backup Server
-      ansible.builtin.import_role:
-        name: applications/pbs
-        tasks_from: config
+    # Last: the pool and its datasets exist by now.
+    - role: applications/pbs/configure
+      tags: [pbs_configure]
       when: pbs_enabled
-      tags: [pbs]

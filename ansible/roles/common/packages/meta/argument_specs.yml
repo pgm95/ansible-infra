@@ -58,6 +58,20 @@ argument_specs:
       # ========================================================================
       # APT Preferences Pins
       # ========================================================================
+      packages_held:
+        description: Packages kept at their installed version by a dpkg hold, applied after the installs and only to what is installed
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Package name or dpkg pattern
+            type: str
+            required: true
+          state:
+            description: absent releases the hold; an entry without it holds
+            type: str
+            choices: [present, absent]
       packages_apt_pins:
         description: >-
           APT preferences pins, keyed by package name. Each value is a dict with

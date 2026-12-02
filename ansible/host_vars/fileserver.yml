@@ -12,6 +12,15 @@ unattended_upgrades_options:
 
 packages_install_sets: [base, shell, network]
 packages_fullupgrade: false
+packages_extra_list: [zfsutils-linux, zfs-zed, bsd-mailx] # ZFS userland, ZED, and the mail command ZED and smartd use
+# Frozen at what is installed, against every kind of upgrade; everything else follows the repositories.
+packages_held:
+  - { name: proxmox-default-kernel }
+  - { name: "proxmox-kernel-[0-9]*" } # the series metapackage and every installed image, whatever the series
+  - { name: zfsutils-linux }
+  - { name: zfs-zed }
+  - { name: proxmox-backup-server }
+  - { name: proxmox-backup-client }
 
 net_dns_configure: true
 net_dns_mode: dhcp
@@ -27,20 +36,14 @@ users_list:
 
 ## Proxmox Backup Server
 pbs_enabled: true
-pbs_extra_packages: [zfsutils-linux, zfs-zed, bsd-mailx] # ZFS userland (Proxmox kernel only ships the module), the mail command ZED sends with
 pbs_remove_distribution_kernel: true # Boot and keep only the Proxmox kernel; Debian ones and os-prober go
-pbs_packages_hold: true
-pbs_held_packages:
-  - proxmox-default-kernel
-  - "proxmox-kernel-[0-9]*" # the series metapackage and every installed image, whatever the series
-  - zfsutils-linux
-  - zfs-zed
-  - proxmox-backup-server
-  - proxmox-backup-client
 # The proxy certificate is a fixed self-signed one from the secrets so the fingerprint the hypervisor pins survives rebuilds
 pbs_proxy_cert: "{{ lookup('env', 'FILESERVER_PBS_CERT') }}"
 pbs_proxy_key: "{{ lookup('env', 'FILESERVER_PBS_KEY') }}"
 pbs_proxy_fingerprint: "{{ lookup('env', 'FILESERVER_PBS_FINGERPRINT') }}"
+# The daemons start only with the datastore's dataset mounted
+pbs_after_units: [zfs-mount.service, zfs.target]
+pbs_required_mounts: [/sata/proxmox/pbs]
 pbs_datastores:
   - name: pve
     path: /sata/proxmox/pbs

@@ -1,0 +1,14 @@
+---
+# Debian releases these install steps were written for (PBS 4 is a trixie product).
+_pbs_supported_releases: [trixie]
+
+# Fetched once, while the file is absent; the keyring package owns it afterwards.
+_pbs_keyring_url: "https://enterprise.proxmox.com/debian/proxmox-archive-keyring-{{ ansible_facts['distribution_release'] }}.gpg"
+
+# The metapackage brings the server, the client, the keyring, the Proxmox
+# kernel and its helper. The mail forwarder is only recommended by the server
+# and is tied to its version, so it is installed with it, from the same
+# repository.
+_pbs_packages:
+  - proxmox-backup
+  - proxmox-mail-forward

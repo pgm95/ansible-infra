@@ -1786,13 +1786,6 @@
       "type": "boolean",
       "description": "Install and configure Proxmox Backup Server"
     },
-    "pbs_supported_releases": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Debian releases the role installs on"
-    },
     "pbs_repo_component": {
       "type": "string",
       "enum": [
@@ -1801,38 +1794,12 @@
       ],
       "description": "Proxmox apt component"
     },
-    "pbs_keyring_url": {
-      "type": "string",
-      "description": "Archive keyring URL"
-    },
-    "pbs_packages": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Packages installed from the Proxmox repository"
-    },
-    "pbs_extra_packages": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Further packages installed with the server"
-    },
-    "pbs_packages_hold": {
-      "type": "boolean",
-      "description": "Hold kernel, ZFS and PBS packages"
-    },
-    "pbs_held_packages": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Package names or dpkg glob patterns held when pbs_packages_hold is true"
-    },
     "pbs_remove_distribution_kernel": {
-      "type": "boolean",
-      "description": "Remove the Debian kernel once the Proxmox kernel runs"
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "true removes the Debian kernel once the Proxmox kernel runs"
     },
     "pbs_reboot_timeout": {
       "type": "integer",
@@ -1840,15 +1807,24 @@
       "description": "Seconds to wait after the kernel reboot"
     },
     "pbs_proxy_cert": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "PEM certificate for the API proxy"
     },
     "pbs_proxy_key": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "PEM key for the API proxy"
     },
     "pbs_proxy_fingerprint": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Expected SHA-256 fingerprint"
     },
     "pbs_datastores": {
@@ -1909,6 +1885,12 @@
               "keep_yearly": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "absent": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -1928,6 +1910,12 @@
               },
               "ignore_verified": {
                 "type": "boolean"
+              },
+              "absent": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -1936,17 +1924,12 @@
       },
       "description": "Datastores"
     },
-    "pbs_datastore_owner": {
-      "type": "string",
-      "description": "System user PBS runs as"
-    },
     "pbs_users": {
       "type": "array",
       "items": {
         "type": "object",
         "required": [
-          "userid",
-          "password"
+          "userid"
         ],
         "properties": {
           "userid": {
@@ -1958,6 +1941,13 @@
           },
           "comment": {
             "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
+            ]
           }
         },
         "additionalProperties": false
@@ -1983,6 +1973,13 @@
           },
           "auth_id": {
             "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
+            ]
           }
         },
         "additionalProperties": false
@@ -2038,6 +2035,12 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -2075,6 +2078,12 @@
                 ]
               }
             }
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -2082,10 +2091,39 @@
     "pbs_required_mounts": {
       "type": "array",
       "items": {
-        "type": "string",
-        "pattern": "^/"
+        "type": "string"
       },
-      "description": "Mountpoints the daemons wait for"
+      "description": "Paths that must be mountpoints for the PBS daemons to start"
+    },
+    "pbs_after_units": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Units the PBS daemons are ordered after"
+    },
+    "packages_held": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "dpkg holds applied after the installs; state absent releases"
     }
   },
   "allOf": [

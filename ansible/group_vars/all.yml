@@ -98,6 +98,7 @@ packages_sets:
     - nmap
 packages_install_sets: [base] # (list) Sets this host installs
 packages_extra_list: [] # (list) Additional packages defined in host_vars
+# packages_held: []                  # (list) {name, state}: dpkg holds applied after the installs; state absent releases
 # packages_apt_pins: {} # (dict) APT preferences pins. Format: { pkg: { version: "x.y.z*" | release: <codename>, priority: <int> } }
 
 ## Role: proxmox (pve group only)
@@ -298,19 +299,20 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 # samba_required_mounts: []          # (list) Paths that must be mountpoints for smbd to start
 # samba_after_units: []              # (list) Units smbd is ordered after
 
-## Role: applications/pbs (Debian guests; brings the Proxmox kernel with ZFS)
-# pbs_enabled: false                 # (boolean) Install and configure Proxmox Backup Server
-# pbs_repo_component: pbs-no-subscription # (string) Proxmox apt component (pbs-no-subscription | pbs-test)
-# pbs_extra_packages: []             # (list) Further packages installed with the server (ZFS tools, a mail client)
-# pbs_packages_hold: false           # (boolean) Apply a dpkg hold to pbs_held_packages
-# pbs_held_packages: []              # (list) Package names or dpkg globs the hold applies to
-# pbs_remove_distribution_kernel: false # (boolean) Drop the Debian kernel once the Proxmox one runs
-# pbs_proxy_cert: ""                 # (string) PEM certificate (from secrets)
-# pbs_proxy_key: ""                  # (string) PEM key (from secrets)
-# pbs_proxy_fingerprint: ""          # (string) Expected SHA-256 fingerprint (asserted)
+## Role: applications/pbs/install (Debian guests; brings the Proxmox kernel with ZFS)
+# pbs_enabled: false                 # (boolean) Gate of both pbs roles
+# pbs_repo_component: pbs-no-subscription # (string) pbs-no-subscription | pbs-test
+# pbs_reboot_timeout: 600            # (integer) Seconds to wait for the host after the kernel reboot
+# pbs_remove_distribution_kernel: null # (boolean) true removes the Debian kernel once the Proxmox kernel runs
+
+## Role: applications/pbs/configure
+# pbs_proxy_cert: null               # (string) PEM certificate of the API proxy
+# pbs_proxy_key: null                # (string) PEM private key of the API proxy
+# pbs_proxy_fingerprint: null        # (string) SHA-256 fingerprint the served certificate must have
 # pbs_datastores: []                 # (list) {name, path, comment, gc_schedule, verify_new, prune, verify}
-# pbs_users: []                      # (list) {userid, password, comment} pbs-realm users, kept in sync
-# pbs_acls: []                       # (list) {path, role, auth_id}; added, never removed
-# pbs_notification_targets: []       # (list) {name, type, enabled, options, secrets}; empty leaves the stock targets
-# pbs_notification_matchers: []      # (list) {name, enabled, options}; empty leaves the stock matcher
-# pbs_required_mounts: []            # (list) Mountpoints the daemons wait for (default: datastore paths)
+# pbs_users: []                      # (list) {userid, password, comment, state}
+# pbs_acls: []                       # (list) {path, role, auth_id, state}
+# pbs_notification_targets: []       # (list) {name, type, enabled, options, absent, secrets}
+# pbs_notification_matchers: []      # (list) {name, enabled, options, absent}
+# pbs_required_mounts: []            # (list) Paths that must be mountpoints for the daemons to start
+# pbs_after_units: []                # (list) Units the daemons are ordered after

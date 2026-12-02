@@ -17,4 +17,5 @@ packages_lock_timeout: 60 # (integer) Seconds an apt task waits for the package 
 packages_sets: {} # (dict) Named package lists declared in the inventory. Format: { name: [pkg, ...] }
 packages_install_sets: [] # (list) Names of the sets from packages_sets this host installs
 packages_extra_list: [] # (list) Additional packages defined in host_vars
+packages_held: [] # (list) dpkg holds, applied after the installs. Format: [{ name: <name or dpkg pattern>, state: present | absent }]
 packages_apt_pins: {} # (dict) APT preferences pins. Format: { pkg: { version: "x.y.z*" | release: <codename>, priority: <int> } }

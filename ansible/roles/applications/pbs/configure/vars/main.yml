@@ -1,0 +1,4 @@
+---
+# The system user the server runs as. The package creates it, and the server
+# adopts a chunk store only when its root belongs to this user.
+_pbs_datastore_owner: backup

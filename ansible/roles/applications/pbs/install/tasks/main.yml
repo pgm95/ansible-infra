@@ -1,0 +1,190 @@
+---
+- name: PBS | Validate the platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Debian'
+      - ansible_facts['distribution_release'] in _pbs_supported_releases
+    fail_msg: >-
+      This role installs Proxmox Backup Server on Debian
+      {{ _pbs_supported_releases | join(', ') }} (got:
+      {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_release'] }}).
+    quiet: true
+
+- name: PBS | Read pve-manager package state
+  ansible.builtin.command:
+    cmd: dpkg-query -W -f=${Status} pve-manager
+  register: __pbs_pve_manager
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: PBS | Refuse to run on a hypervisor
+  ansible.builtin.assert:
+    that: __pbs_pve_manager.stdout != 'install ok installed'
+    fail_msg: >-
+      pve-manager is installed on {{ inventory_hostname }}; this role installs
+      a kernel and a backup server, which belongs in a guest, not on the
+      hypervisor.
+    quiet: true
+
+- name: PBS | Fetch the Proxmox archive keyring
+  ansible.builtin.get_url:
+    url: "{{ _pbs_keyring_url }}"
+    dest: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+# deb822_repository runs on the target and needs this module there. This role
+# runs before the packages role, so it cannot rely on a declared package.
+- name: PBS | Install the repository module dependency
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+
+- name: PBS | Add the Proxmox Backup Server repository
+  ansible.builtin.deb822_repository:
+    name: pbs
+    types: [deb]
+    uris: http://download.proxmox.com/debian/pbs
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: ["{{ pbs_repo_component }}"]
+    signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    state: present
+  register: __pbs_repo
+
+# Written disabled before the server package can create it enabled, which
+# also keeps it from reappearing on upgrades.
+- name: PBS | Keep the enterprise repository disabled
+  ansible.builtin.deb822_repository:
+    name: pbs-enterprise
+    types: [deb]
+    uris: https://enterprise.proxmox.com/debian/pbs
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: [pbs-enterprise]
+    signed_by: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    enabled: false
+    state: present
+
+# The answers are read when postfix is installed and never again.
+- name: PBS | Preseed postfix for local delivery
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.question }}"
+    vtype: "{{ item.vtype }}"
+    value: "{{ item.value }}"
+  loop:
+    - { question: postfix/main_mailer_type, vtype: select, value: Local only }
+    - { question: postfix/mailname, vtype: string, value: "{{ ansible_facts['fqdn'] }}" }
+  loop_control:
+    label: "{{ item.question }}"
+
+# Skipped in a dry run that adds the repository: apt cannot preview packages
+# from a source it does not have yet.
+- name: PBS | Install Proxmox Backup Server and the Proxmox kernel
+  ansible.builtin.apt:
+    name: "{{ _pbs_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+  register: __pbs_packages
+  when: not ansible_check_mode or not __pbs_repo is changed
+
+- name: PBS | Report the pending kernel switch (check mode)
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} runs {{ ansible_facts['kernel'] }}; the Proxmox kernel would be installed and booted"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - "'-pve' not in ansible_facts['kernel']"
+
+# Only right after this run installed the kernel. A host that is merely up on
+# another kernel (a rescue boot, a changed GRUB default) is not rebooted behind
+# the operator's back; the assertion below stops the play instead.
+- name: PBS | Reboot into the Proxmox kernel
+  ansible.builtin.reboot:
+    msg: "Rebooting into the Proxmox kernel"
+    reboot_timeout: "{{ pbs_reboot_timeout }}"
+    post_reboot_delay: 10
+  when:
+    - not ansible_check_mode
+    - "'-pve' not in ansible_facts['kernel']"
+    - __pbs_packages is changed
+
+- name: PBS | Refresh facts after the reboot
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", "kernel", "distribution"]
+  when: not ansible_check_mode
+
+- name: PBS | Assert the Proxmox kernel is running
+  ansible.builtin.assert:
+    that: "'-pve' in ansible_facts['kernel']"
+    fail_msg: >-
+      {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }}, not a Proxmox
+      kernel{{ ' even after the reboot' if __pbs_packages is changed else
+      ', and this run installed nothing, so it did not reboot the host' }}.
+      Check the GRUB default entry (grub.cfg lists the Proxmox kernel first by
+      version), reboot into it deliberately and run again.
+    success_msg: "Running {{ ansible_facts['kernel'] }}"
+    quiet: true
+  when: not ansible_check_mode
+
+# Only once the Proxmox kernel runs: removing the running kernel would leave
+# a host that cannot reboot. os-prober goes with it (grub would probe every
+# attached disk, pool members included).
+- name: PBS | Remove the distribution kernel
+  when:
+    - pbs_remove_distribution_kernel is not none
+    - pbs_remove_distribution_kernel | bool
+    - "'-pve' in ansible_facts['kernel']"
+  block:
+    - name: PBS | Remove the distribution kernel metapackages and os-prober
+      ansible.builtin.apt:
+        name:
+          - linux-image-cloud-amd64
+          - linux-image-amd64
+          - os-prober
+        state: absent
+        purge: true
+        autoremove: true
+
+    - name: PBS | Find leftover Debian kernels
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-*' 2>/dev/null | awk '$2 == "install" && $1 !~ /-pve/ {print $1}'
+        executable: /bin/bash
+      register: __pbs_debian_kernels
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: PBS | Remove leftover Debian kernels
+      ansible.builtin.apt:
+        name: "{{ __pbs_debian_kernels.stdout_lines }}"
+        state: absent
+        purge: true
+        autoremove: true
+      when: __pbs_debian_kernels.stdout_lines | default([]) | length > 0
+
+# postconf reports postfix's effective setting. A dry run on a fresh host has
+# no postfix yet and shows the difference without stopping.
+- name: PBS | Read where postfix listens
+  ansible.builtin.command:
+    argv: ["postconf", "-h", "inet_interfaces"]
+  register: __pbs_postfix
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: PBS | Assert postfix takes local mail only
+  ansible.builtin.assert:
+    that: __pbs_postfix.stdout | default('') | trim == 'loopback-only'
+    fail_msg: >-
+      postfix listens on '{{ __pbs_postfix.stdout | default('') | trim }}', not
+      on the loopback interface alone. The installer answer this role stores
+      only acts at first install; run dpkg-reconfigure postfix and choose
+      local delivery only, or set inet_interfaces to loopback-only.
+    quiet: true
+  ignore_errors: "{{ ansible_check_mode }}"

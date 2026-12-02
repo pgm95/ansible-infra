@@ -1,0 +1,60 @@
+---
+argument_specs:
+  main:
+    short_description: Install Proxmox Backup Server and its kernel on a Debian guest
+    description:
+      - Installs Proxmox Backup Server the way the official guide for Debian
+        does it. It adds the Proxmox repository, installs the proxmox-backup
+        metapackage, which brings the Proxmox kernel with ZFS built in, reboots
+        once into that kernel, and can remove the distribution kernel
+        afterwards. Invoking the role does that by itself, so a play calls it
+        under pbs_enabled.
+      - It sits early in a play, before the packages role and before anything
+        that needs the Proxmox kernel or packages from the Proxmox repository.
+        Configuring the server is the applications/pbs/configure role, which
+        sits after the storage roles.
+      - Packages are installed without their recommended ones, with one
+        exception. proxmox-mail-forward, which the server recommends, is
+        installed with it. It turns root's local mail into a notification of
+        the server, and each version of it works with one range of server
+        versions, so it comes from the same repository in the same step.
+      - The server depends on a mail transport, which is postfix. The role
+        answers the postfix installer before the install with local delivery
+        only, as the Proxmox installer does on its own appliances. Left to the
+        Debian default, postfix would listen on every interface and try to
+        deliver to the internet. The answer acts at first install only, so the
+        role also asks postconf afterwards and fails where postfix is not
+        restricted to the local machine.
+      - The enterprise repository needs a subscription key this role does not
+        manage. The server package ships its source enabled, after which every
+        apt update fails, so the role writes that source disabled first.
+      - The reboot happens only in the run that installed the kernel. A host
+        that is merely up on another kernel is not rebooted; the play stops
+        and says so.
+      - The role refuses to run on a hypervisor, where a second kernel and a
+        backup server do not belong.
+      - It holds no package. A hold is declared for the packages role, which
+        runs after this one.
+
+    options:
+      pbs_enabled:
+        description: Whether a play applies the pbs roles to the host. The
+          caller reads it; the role does not.
+        type: bool
+        default: false
+      pbs_repo_component:
+        description: Component of the Proxmox repository the packages come
+          from
+        type: str
+        default: pbs-no-subscription
+        choices: [pbs-no-subscription, pbs-test]
+      pbs_reboot_timeout:
+        description: Seconds the role waits for the host to come back after
+          the reboot into the Proxmox kernel
+        type: int
+        default: 600
+      pbs_remove_distribution_kernel:
+        description: true removes the Debian kernel packages and os-prober
+          once the Proxmox kernel runs, never before. Unset or false leaves
+          them installed.
+        type: bool

@@ -43,6 +43,16 @@
         success_msg: "Validated: zfs configuration"
         quiet: true
 
+    # The module is loaded at boot once the userland is installed. In the run
+    # that installs the userland on an already running kernel, nothing has
+    # loaded it yet.
+    - name: ZFS | Load the ZFS module where ZFS is configured
+      community.general.modprobe:
+        name: zfs
+        state: present
+      when: zfs_arc_max_gib | int > 0 or zfs_import_pools | length > 0
+      failed_when: false
+
     - name: ZFS | Check for the ZFS module
       ansible.builtin.stat:
         path: /sys/module/zfs/parameters/zfs_arc_max
@@ -60,6 +70,9 @@
           both for a host without ZFS.
         success_msg: "Validated: zfs module loaded"
         quiet: true
+      # A dry run of a fresh host has no module yet; the rest of the role is
+      # then skipped and the difference is shown.
+      ignore_errors: "{{ ansible_check_mode }}"
 
     - name: ZFS | Record whether ZFS is managed here
       ansible.builtin.set_fact:

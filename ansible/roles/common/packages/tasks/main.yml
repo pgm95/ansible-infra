@@ -77,6 +77,47 @@
         state: present
         lock_timeout: "{{ packages_lock_timeout }}"
       when: __packages_wanted | length > 0
+      # A dry run of a fresh host cannot find a package whose repository an
+      # earlier role adds in the real run; the failure is shown and ignored.
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # After the installs: a hold on a package that is not installed is ignored
+    # by dpkg or blocks its install. dpkg-query expands a pattern itself and
+    # also matches names it merely knows about, so the status travels with
+    # each name and only installed packages are kept.
+    - name: Resolve the packages to hold or release
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - -f
+          - "${db:Status-Status} ${Package}\n"
+          - "{{ item.name }}"
+      loop: "{{ packages_held }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: __packages_held_found
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Set the hold state of declared packages
+      vars:
+        __packages_selections: >-
+          {%- set out = [] -%}
+          {%- for result in __packages_held_found.results -%}
+          {%- for line in result.stdout_lines | default([]) if line.startswith('installed ') -%}
+          {%- set _ = out.append({'name': line.split()[1],
+                                  'selection': 'install' if result.item.state | default('present') == 'absent' else 'hold'}) -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ out }}
+      ansible.builtin.dpkg_selections:
+        name: "{{ item.name }}"
+        selection: "{{ item.selection }}"
+      loop: "{{ __packages_selections }}"
+      loop_control:
+        label: "{{ item.name }}"
 
     - name: Clean cache and unneeded packages after installs
       ansible.builtin.apt:

@@ -1,0 +1,268 @@
+---
+argument_specs:
+  main:
+    short_description: Configure Proxmox Backup Server from declared objects
+    description:
+      - Configures a Proxmox Backup Server that is already installed, with the
+        server's own command line as the only interface. Every object is read
+        first and written only where it differs, so a dry run names what would
+        change. A play calls the role under pbs_enabled, after the roles that
+        provide the storage. Installing the server is the
+        applications/pbs/install role.
+      - It needs the server installed and fails without it. In a dry run,
+        where a fresh host cannot have it yet, that failure is shown and the
+        configuration is skipped.
+      - It enables and starts the two daemons and verifies afterwards that
+        both run.
+      - Datastores are created when absent. A directory that already holds a
+        chunk store is adopted as it is, which is how a rebuilt host comes
+        back to its backups; an empty one is initialised. The directory must
+        exist, owned by the backup user with mode 0755, before the role runs.
+        The role never removes a datastore.
+      - Each datastore can declare one prune job and one verify job, named
+        after it. Retention lives in the prune job. The role never removes a
+        job.
+      - Only what an entry lists is managed. An option that is no longer
+        listed stays on the server as it is, and one that must go is named
+        under absent on its entry. A user or an ACL that must go is declared
+        with state absent.
+      - A password or another secret cannot be read back. A short hash of it
+        is kept in the comment of the user or the notification target, and
+        the secret is applied again only when the hash differs. Whatever
+        holds the old password, a client's storage definition for one, has to
+        follow a rotation.
+      - A notification object that is not declared is not touched, the
+        built-in target and matcher included. To redirect or disable a
+        built-in object, declare it by name.
+      - The daemons read the time zone once at start. The role restarts them
+        when /etc/localtime is newer than the running proxy, or schedules
+        would keep firing in the old zone.
+      - A native ZFS mount has no systemd mount unit, so the daemons cannot be
+        bound to a dataset with RequiresMountsFor. pbs_required_mounts writes
+        a mountpoint condition per path, which leaves them stopped, not
+        failed, when a pool is missing.
+      - No phase tags. The role runs or is skipped as a whole with the
+        pbs_configure tag.
+
+    options:
+      pbs_enabled:
+        description: Whether a play applies the pbs roles to the host. The
+          caller reads it; the role does not.
+        type: bool
+        default: false
+      pbs_proxy_cert:
+        description: PEM certificate the API proxy serves. Unset leaves the
+          self-signed one the server generated. Declared together with
+          pbs_proxy_key.
+        type: str
+      pbs_proxy_key:
+        description: PEM private key of that certificate. Written without a
+          backup copy.
+        type: str
+        no_log: true
+      pbs_proxy_fingerprint:
+        description: SHA-256 fingerprint the served certificate must have,
+          compared after the proxy was restarted. Unset compares nothing.
+          Clients pin this value, so it must survive a rebuild.
+        type: str
+      pbs_datastores:
+        description: Datastores of the server, with their jobs. Empty manages
+          none.
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Name of the datastore
+            type: str
+            required: true
+          path:
+            description: Directory of the chunk store, as an absolute path
+            type: path
+            required: true
+          comment:
+            description: Comment of the datastore. Unset leaves it as it is.
+            type: str
+          gc_schedule:
+            description: Garbage collection schedule, as a calendar event of
+              the server. Unset leaves it as it is.
+            type: str
+          verify_new:
+            description: Whether a new snapshot is verified right after it
+              lands. Unset leaves it as it is.
+            type: bool
+          prune:
+            description: The prune job of the datastore, with the retention
+              policy. Unset manages no prune job.
+            type: dict
+            options:
+              schedule:
+                description: When the job runs, as a calendar event
+                type: str
+                required: true
+              keep_last:
+                description: Number of most recent snapshots kept
+                type: int
+              keep_hourly:
+                description: Number of hourly snapshots kept
+                type: int
+              keep_daily:
+                description: Number of daily snapshots kept
+                type: int
+              keep_weekly:
+                description: Number of weekly snapshots kept
+                type: int
+              keep_monthly:
+                description: Number of monthly snapshots kept
+                type: int
+              keep_yearly:
+                description: Number of yearly snapshots kept
+                type: int
+              absent:
+                description: Options removed from the job, by the names used
+                  here. A keep option that is merely no longer listed stays
+                  on the job and keeps retaining snapshots.
+                type: list
+                elements: str
+          verify:
+            description: The verify job of the datastore. Unset manages no
+              verify job.
+            type: dict
+            options:
+              schedule:
+                description: When the job runs, as a calendar event
+                type: str
+                required: true
+              outdated_after:
+                description: Days after which a verified snapshot is verified
+                  again
+                type: int
+              ignore_verified:
+                description: Whether snapshots verified within outdated_after
+                  are skipped
+                type: bool
+              absent:
+                description: Options removed from the job, by the names used
+                  here
+                type: list
+                elements: str
+      pbs_users:
+        description: Users of the pbs realm. Empty manages none.
+        type: list
+        elements: dict
+        default: []
+        options:
+          userid:
+            description: User id, ending in @pbs
+            type: str
+            required: true
+          password:
+            description: Password of the user. Not needed on an entry with
+              state absent.
+            type: str
+            no_log: true
+          comment:
+            description: Comment of the user. The role appends the hash of
+              the password to it.
+            type: str
+          state:
+            description: absent removes the user. An entry without it is
+              kept.
+            type: str
+            choices: [present, absent]
+      pbs_acls:
+        description: Permissions granted on the server. Empty manages none;
+          one that is no longer listed stays granted.
+        type: list
+        elements: dict
+        default: []
+        options:
+          path:
+            description: Object the permission applies to, as an ACL path of
+              the server
+            type: str
+            required: true
+          role:
+            description: Role granted on that path
+            type: str
+            required: true
+          auth_id:
+            description: User or API token the role is granted to
+            type: str
+            required: true
+          state:
+            description: absent revokes the entry. An entry without it is
+              granted.
+            type: str
+            choices: [present, absent]
+      pbs_notification_targets:
+        description: Notification targets of the server. Empty manages none.
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Name of the target. A built-in one is changed in
+              place.
+            type: str
+            required: true
+          type:
+            description: Kind of target
+            type: str
+            required: true
+            choices: [sendmail, smtp, gotify, webhook]
+          enabled:
+            description: Whether the target is enabled. Unset leaves it as it
+              is.
+            type: bool
+          options:
+            description: Parameters of the target under the names the
+              server's API uses. A key set to null is not managed.
+            type: dict
+          absent:
+            description: Parameters removed from the target, by their API
+              names
+            type: list
+            elements: str
+          secrets:
+            description: Parameters that cannot be read back, a password or a
+              token
+            type: dict
+            no_log: true
+      pbs_notification_matchers:
+        description: Notification matchers of the server. Empty manages none.
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Name of the matcher. A built-in one is changed in
+              place.
+            type: str
+            required: true
+          enabled:
+            description: Whether the matcher is enabled. Unset leaves it as
+              it is.
+            type: bool
+          options:
+            description: Parameters of the matcher under the names the
+              server's API uses. A key set to null is not managed.
+            type: dict
+          absent:
+            description: Parameters removed from the matcher, by their API
+              names
+            type: list
+            elements: str
+      pbs_required_mounts:
+        description: Paths that must be mountpoints for the two daemons to
+          start, written as conditions in a drop-in for each unit. Empty
+          writes no condition.
+        type: list
+        elements: path
+        default: []
+      pbs_after_units:
+        description: Units the two daemons are ordered after, in the same
+          drop-in. Empty adds no ordering.
+        type: list
+        elements: str
+        default: []

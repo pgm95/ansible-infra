@@ -1,0 +1,5 @@
+---
+pbs_enabled: false
+pbs_repo_component: pbs-no-subscription
+pbs_reboot_timeout: 600
+pbs_remove_distribution_kernel: null
