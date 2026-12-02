@@ -1,276 +1,56 @@
 ---
-# ============================================================================
-# Samba Role
-# ============================================================================
-
-# ============================================================================
-# Pre-Configuration Validation
-# ============================================================================
-# The validation and the unit check below serve every phase. They are tagged
-# always so that skipping a phase cannot drop them, and gated on the tags the
-# run was started with so that an unrelated invocation does not drag them in.
-
-- name: Samba | Validate configuration
+- name: Samba | Validate the share paths
   ansible.builtin.assert:
-    that:
-      - samba_shares | length > 0
-      - samba_shares | rejectattr('name', 'defined') | list | length == 0
-      - samba_shares | rejectattr('path', 'match', '^/') | list | length == 0
-      - samba_shares | map(attribute='name') | unique | length == samba_shares | length
-      - samba_users | rejectattr('name', 'defined') | list | length == 0
-      - samba_users | rejectattr('password', 'defined') | list | length == 0
-      - samba_local_sid | length == 0 or samba_local_sid is match('^S-1-5-21-[0-9]+-[0-9]+-[0-9]+$')
+    that: samba_shares | rejectattr('path', 'match', '^/') | list | length == 0
     fail_msg: >-
-      Invalid samba configuration. Declare at least one share with a unique
-      name and an absolute path (got: {{ samba_shares | map(attribute='name') | list }}),
-      a name and password for every user, and a local SID of the form
-      S-1-5-21-x-y-z (got: '{{ samba_local_sid }}').
-    success_msg: "Validated: {{ samba_shares | length }} share(s), {{ samba_users | length }} user(s)"
+      Every share needs an absolute path (got:
+      {{ samba_shares | map(attribute='path') | list }}).
     quiet: true
-  tags: [always]
-  when:
-    - ansible_run_tags | select('match', '^(all|tagged|samba(_.+)?)$') | list | length > 0
-    - "'samba' not in ansible_skip_tags"
 
-- name: Samba | Verify the system users exist
-  ansible.builtin.getent:
-    database: passwd
-    key: "{{ item.name }}"
-  loop: "{{ samba_users }}"
-  loop_control:
-    label: "{{ item.name }}"
-  tags: [samba_users]
+- name: Samba | Validate the share names
+  ansible.builtin.assert:
+    that: samba_shares | map(attribute='name') | unique | length == samba_shares | length
+    fail_msg: >-
+      Two shares carry the same name (got:
+      {{ samba_shares | map(attribute='name') | list }}).
+    quiet: true
 
-# ============================================================================
-# Packages
-# ============================================================================
+- name: Samba | Validate the presets shares ask for
+  ansible.builtin.assert:
+    that: __samba_asked | difference(samba_share_presets.keys() | list) | length == 0
+    fail_msg: >-
+      A share names a preset that samba_share_presets does not define (asked
+      for: {{ __samba_asked }}, defined: {{ samba_share_presets.keys() | list }}).
+    quiet: true
+  vars:
+    __samba_asked: "{{ samba_shares | selectattr('presets', 'defined') | map(attribute='presets') | flatten | unique | list }}"
 
-- name: Samba | Install packages
-  ansible.builtin.apt:
-    name: >-
-      {{ ['samba', 'smbclient']
-         + (['avahi-daemon', 'avahi-utils', 'libnss-mdns'] if samba_mdns_enabled else [])
-         + (['wsdd2'] if samba_wsdd_enabled else []) }}
-    state: present
-  register: __samba_pkg
-  tags: [samba_install]
+- name: Samba | Validate that kept users carry a password
+  ansible.builtin.assert:
+    that: __samba_no_password | length == 0
+    fail_msg: >-
+      A Samba user needs a password unless its state is absent (missing on:
+      {{ __samba_no_password | map(attribute='name') | list }}).
+    quiet: true
+  vars:
+    __samba_no_password: >-
+      {{ samba_users | rejectattr('password', 'defined') | rejectattr('state', 'defined') | list
+         + samba_users | rejectattr('password', 'defined') | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
 
-- name: Samba | Record whether the units exist
-  ansible.builtin.set_fact:
-    _samba_units_present: "{{ not (ansible_check_mode and __samba_pkg | default({}) is changed) }}"
-  tags: [always]
-  when:
-    - ansible_run_tags | select('match', '^(all|tagged|samba(_.+)?)$') | list | length > 0
-    - "'samba' not in ansible_skip_tags"
+- name: Samba | Validate the local SID
+  ansible.builtin.assert:
+    that: samba_local_sid is none or samba_local_sid is match('^S-1-5-21-[0-9]+-[0-9]+-[0-9]+$')
+    fail_msg: >-
+      samba_local_sid must have the form S-1-5-21-x-y-z (got: '{{ samba_local_sid }}').
+    quiet: true
 
-# ============================================================================
-# Identity
-# ============================================================================
-# Debian starts smbd on install with a generated SID. Nothing on disk
-# references it (mode bits only, no NT ACL xattrs), so replacing it is safe;
-# it just keeps the server the same identity across rebuilds.
+- name: Samba | Validate the required mounts
+  ansible.builtin.assert:
+    that: samba_required_mounts | reject('match', '^/') | list | length == 0
+    fail_msg: >-
+      samba_required_mounts takes absolute paths (got: {{ samba_required_mounts }}).
+    quiet: true
 
-- name: Samba | Read the local SID
-  ansible.builtin.command:
-    cmd: net getlocalsid
-  register: __samba_sid
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - samba_local_sid | length > 0
-    - _samba_units_present
-  tags: [samba_users]
-
-- name: Samba | Apply the declared local SID
-  ansible.builtin.command:
-    cmd: "net setlocalsid {{ samba_local_sid }}"
-  changed_when: true
-  notify: Samba | Restart smbd
-  when:
-    - samba_local_sid | length > 0
-    - _samba_units_present
-    - not ansible_check_mode
-    - __samba_sid.stdout is not search(samba_local_sid | regex_escape)
-  tags: [samba_users]
-
-- name: Samba | Report SID drift (check mode)
-  ansible.builtin.debug:
-    msg: "Local SID would change to {{ samba_local_sid }} (got: {{ __samba_sid.stdout | default('unknown') }})"
-  when:
-    - samba_local_sid | length > 0
-    - _samba_units_present
-    - ansible_check_mode
-    - __samba_sid.stdout | default('') is not search(samba_local_sid | regex_escape)
-  tags: [samba_users]
-
-- name: Samba | Check which users exist in the Samba database
-  ansible.builtin.command:
-    cmd: "pdbedit -L -u {{ item.name }}"
-  loop: "{{ samba_users }}"
-  loop_control:
-    label: "{{ item.name }}"
-  register: __samba_db_users
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when: _samba_units_present
-  tags: [samba_users]
-
-# smbpasswd takes the password twice on stdin; there is no module for it.
-- name: Samba | Create missing Samba users
-  ansible.builtin.shell:
-    cmd: |
-      set -o pipefail
-      printf '%s\n%s\n' "$SMB_PASSWORD" "$SMB_PASSWORD" | smbpasswd -s -a {{ item.item.name }}
-    executable: /bin/bash
-  environment:
-    SMB_PASSWORD: "{{ item.item.password }}"
-  loop: "{{ __samba_db_users.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item.name }}"
-  no_log: true
-  changed_when: true
-  when:
-    - _samba_units_present
-    - not ansible_check_mode
-    - item.rc != 0
-  tags: [samba_users]
-
-# Password drift is not detectable from the database; the password is
-# re-applied on every run (no change reported) so a rotated secret lands.
-- name: Samba | Apply the password of existing Samba users
-  ansible.builtin.shell:
-    cmd: |
-      set -o pipefail
-      printf '%s\n%s\n' "$SMB_PASSWORD" "$SMB_PASSWORD" | smbpasswd -s {{ item.item.name }} && smbpasswd -e {{ item.item.name }}
-    executable: /bin/bash
-  environment:
-    SMB_PASSWORD: "{{ item.item.password }}"
-  loop: "{{ __samba_db_users.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item.name }}"
-  no_log: true
-  changed_when: false
-  when:
-    - _samba_units_present
-    - not ansible_check_mode
-    - item.rc == 0
-  tags: [samba_users]
-
-# ============================================================================
-# Configuration
-# ============================================================================
-
-- name: Samba | Ensure share directories exist # noqa: risky-file-permissions (mode is left to the data)
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: directory
-    owner: "{{ item.owner }}"
-    group: "{{ item.group | default(item.owner) }}"
-  loop: "{{ samba_shares | selectattr('owner', 'defined') | list }}"
-  loop_control:
-    label: "{{ item.name }}"
-  tags: [samba_config]
-
-- name: Samba | Deploy smb.conf
-  ansible.builtin.template:
-    src: samba_smb.conf.j2
-    dest: /etc/samba/smb.conf
-    owner: root
-    group: root
-    mode: "0644"
-    backup: true
-    validate: testparm -s %s
-  notify: Samba | Reload smbd
-  tags: [samba_config]
-
-- name: Samba | Ensure the smbd drop-in directory exists
-  ansible.builtin.file:
-    path: /etc/systemd/system/smbd.service.d
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [samba_service]
-
-# A native ZFS mount has no mount unit for RequiresMountsFor to bind to, so
-# the gate is a condition on each dataset root: smbd stays stopped (not
-# failed) rather than serving empty directories.
-- name: Samba | Gate smbd on its datasets being mounted
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/smbd.service.d/storage.conf
-    content: |
-      # Managed by Ansible - storage/samba role
-      # Not After=zfs.target: the packaged zfs-share.service is ordered after
-      # smbd and before zfs.target, so that would close an ordering cycle, and
-      # systemd breaks a cycle by dropping one of its start jobs (smbd's, on
-      # an unlucky boot).
-      [Unit]
-      After=zfs-mount.service
-      {% for path in samba_required_mounts %}
-      ConditionPathIsMountPoint={{ path }}
-      {% endfor %}
-    owner: root
-    group: root
-    mode: "0644"
-    backup: true
-  notify: Samba | Reload systemd
-  when: samba_required_mounts | length > 0
-  tags: [samba_service]
-
-- name: Samba | Remove the dataset gate where none is declared
-  ansible.builtin.file:
-    path: /etc/systemd/system/smbd.service.d/storage.conf
-    state: absent
-  notify: Samba | Reload systemd
-  when: samba_required_mounts | length == 0
-  tags: [samba_service]
-
-# ============================================================================
-# Services
-# ============================================================================
-
-- name: Samba | Disable the NetBIOS daemon
-  ansible.builtin.systemd_service:
-    name: nmbd
-    state: stopped
-    enabled: false
-    masked: true
-  when: _samba_units_present
-  tags: [samba_service]
-
-- name: Samba | Apply pending changes now
-  ansible.builtin.meta: flush_handlers
-
-- name: Samba | Enable and start the services
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    state: started
-    enabled: true
-    daemon_reload: true
-  loop: >-
-    {{ samba_services
-       + (['avahi-daemon'] if samba_mdns_enabled else [])
-       + (['wsdd2'] if samba_wsdd_enabled else []) }}
-  when: _samba_units_present
-  tags: [samba_service]
-
-- name: Samba | Verify smbd is serving
-  when: not ansible_check_mode
-  tags: [samba_service]
-  block:
-    - name: Samba | Read smbd state
-      ansible.builtin.systemd_service:
-        name: smbd
-      register: __samba_active
-
-    - name: Samba | Assert smbd is active
-      ansible.builtin.assert:
-        that: __samba_active.status.ActiveState == 'active'
-        fail_msg: >-
-          smbd is {{ __samba_active.status.ActiveState }}. An inactive daemon with a
-          dataset gate usually means a share's dataset is not mounted
-          ({{ samba_required_mounts | join(', ') }}); check systemctl status smbd.
-        success_msg: "smbd active with {{ samba_shares | length }} share(s)"
-        quiet: true
+- name: Samba | Server
+  ansible.builtin.import_tasks: server.yml
+  when: samba_shares | length > 0

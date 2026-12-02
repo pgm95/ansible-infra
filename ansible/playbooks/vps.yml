@@ -84,11 +84,9 @@
       tags: [tailscale]
       when:
         - tailscale_enabled
+    - role: storage/mounts
+      tags: [mounts]
     - role: applications/docker
       tags: [docker]
       when:
         - docker_enabled
-    - role: storage/samba
-      tags: [samba]
-      when:
-        - samba_enabled

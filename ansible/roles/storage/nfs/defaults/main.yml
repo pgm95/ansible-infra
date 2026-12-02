@@ -1,48 +1,9 @@
 ---
-# ============================================================================
-# NFS Role - User-Configurable Variables
-# ============================================================================
-# Variable naming convention:
-#   __var      = Internal (computed/consumed within single task file)
-#   _var       = Interface (passed between tasks/templates/handlers)
-#   role_var   = Role output (computed, used across task files)
-#
-# Purpose: an NFSv4.2-only server for Linux consumers on a private storage
-# network, and the matching client mounts. The server speaks TCP on 2049 and
-# nothing else: v3, UDP, rpcbind and statd are off. Exports are declared
-# data rendered to /etc/exports; ZFS sharenfs is never used (the zfs role
-# forces it off) so there is exactly one writer of the export table.
-#
-# Server services are gated on their datasets being mounted
-# (ConditionPathIsMountPoint), so a failed pool import leaves nfsd stopped
-# instead of exporting an empty directory.
-
-# ============================================================================
-# Server
-# ============================================================================
-
-nfs_server_enabled: false # (boolean) Run nfs-kernel-server with the exports below
-nfs_threads: 0 # (integer) nfsd threads; 0 leaves the packaged default. Watch /proc/fs/nfsd/pool_stats sockets-enqueued before raising
-nfs_listen_address: "" # (string) Address nfsd binds ([nfsd] host); empty binds everywhere
-nfs_cld_storagedir: "" # (string) nfsdcld client-recovery database directory; keep it on the pool so
-                       #   a rebuilt server honours the grace period instead of dropping client locks
-nfs_exports: [] # (list) {path, clients, options, fsid}. clients are addresses or CIDRs; fsid a UUID
-# Empty by default: an export then gets exactly what exportfs gives it (ro,
-# sync, root_squash) plus the pinned fsid. Access mode and identity mapping
-# (rw, all_squash, anonuid) are site policy and belong in the inventory.
-nfs_export_default_options: [] # (list) Options every export gets before its own
-nfs_required_mounts: [] # (list) Mountpoints nfs-server waits for; defaults to the export paths
-# nfsd grants delegations through kernel file leases, and the only switch for
-# them on every kernel is fs.leases-enable, which is host-wide: false turns
-# file leases off for every program on the host, not only nfsd. true leaves
-# the kernel as it ships. A delegation granted before the switch stays valid
-# until the client returns it.
-nfs_delegations_enabled: true # (boolean) false disables file leases (fs.leases-enable=0), so nfsd grants no delegations
-
-# ============================================================================
-# Client
-# ============================================================================
-
-nfs_mounts: [] # (list) {src, path, options}. Host-level automounts, bind the paths into containers
-nfs_mount_default_options: "" # (string) Options for every mount without its own; empty mounts with the system defaults.
-                              #   Timeouts, hard or soft, connection count and automounting are site policy
+nfs_exports: []
+nfs_export_default_options: []
+nfs_conf: {}
+nfs_cld_storagedir: null
+nfs_v3_services: null
+nfs_delegations: null
+nfs_required_mounts: []
+nfs_after_units: []

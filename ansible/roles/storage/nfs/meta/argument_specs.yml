@@ -1,95 +1,118 @@
 ---
-# ============================================================================
-# NFS Role - Argument Specifications
-# ============================================================================
-# Run: ansible-doc -t role roles/storage/nfs
-
 argument_specs:
   main:
-    short_description: NFSv4.2-only server and client mounts
+    short_description: NFS server with declared exports
     description:
-      - "Server: nfs-kernel-server bound to one address, versions 3/4.0/4.1
-        and UDP disabled, rpcbind and statd masked, mountd without listeners,
-        exports rendered from declared data with pinned fsids, services gated
-        on their datasets being mounted"
-      - "Client: fstab automounts with hard, nconnect and nofail, started now"
+      - Runs the kernel NFS server on a host that declares exports. A host
+        that declares none is not touched, so the role is listed in a play
+        without a condition. Mounting shares is the storage/mounts role.
+      - Installs nfs-kernel-server without its recommended packages, renders /etc/exports from nfs_exports, and
+        enables and starts nfsdcld and nfs-server. Everything else is applied
+        only where declared; that covers the nfs.conf drop-in, the state of the
+        NFSv3 helper services, the file lease sysctl, and the mount conditions
+        and ordering of the server units.
+      - The role adds no export option and no nfs.conf key of its own. Protocol versions, transports, access mode and identity
+        mapping are inventory policy.
+      - It owns /etc/exports whole, because exports(5) offers no way to
+        override a line from a drop-in. ZFS sharenfs must stay off on a host
+        this role serves; the role refuses to run next to a ZFS-generated
+        export table instead of deleting it.
+      - A native ZFS mount has no systemd mount unit, so the server cannot be
+        bound to its datasets with RequiresMountsFor. nfs_required_mounts
+        writes a mountpoint condition per path, which leaves the units stopped,
+        not failed, when a pool is missing.
+      - A change to nfs.conf or to the NFSv3 helpers restarts nfs-server, which
+        costs clients the grace period. A change to the exports is applied with
+        exportfs and interrupts nothing.
+      - No phase tags. The role runs or is skipped as a whole with the nfs tag.
 
     options:
-      nfs_server_enabled:
-        description: Run the server
-        type: bool
-        default: false
-      nfs_threads:
-        description: nfsd thread count; 0 leaves the packaged default
-        type: int
-        default: 0
-      nfs_listen_address:
-        description: Address nfsd listens on; empty means every address
-        type: str
-        default: ""
-      nfs_cld_storagedir:
-        description: nfsdcld database directory, ideally on the data pool
-        type: str
-        default: ""
       nfs_exports:
-        description: Exports rendered to /etc/exports
+        description:
+          - Exports rendered to /etc/exports, one line per entry.
+            Declaring at least one is what makes the host a server.
+          - Empty leaves the host without a server and its export table as it is.
         type: list
         elements: dict
         default: []
         options:
           path:
-            description: Exported directory (a dataset mountpoint)
-            type: str
+            description: Exported directory, as an absolute path
+            type: path
             required: true
           clients:
-            description: Client addresses or CIDRs allowed to mount
+            description: Client addresses, networks or names allowed to mount
             type: list
             elements: str
             required: true
           options:
-            description: Options appended to nfs_export_default_options
+            description: Export options appended to nfs_export_default_options
             type: list
             elements: str
-            default: []
           fsid:
-            description: Stable filesystem id (UUID); keeps NFSv4 handles valid across rebuilds
+            description:
+              - Filesystem id written as the fsid option. Unset adds none.
+              - A ZFS dataset has no stable device identity and the id is part
+                of every file handle, so an export of one needs a fixed value
+                or clients hold stale handles after a rebuild.
             type: str
-            required: true
       nfs_export_default_options:
-        description: Options every export gets first; empty leaves the exportfs defaults (ro, sync, root_squash)
+        description: Export options every entry gets before its own. Empty
+          leaves each export with what exportfs applies by itself.
         type: list
         elements: str
         default: []
-      nfs_required_mounts:
-        description: Mountpoints the server units are gated on; defaults to the export paths
-        type: list
-        elements: str
-        default: []
-      nfs_delegations_enabled:
-        description: |
-          false sets fs.leases-enable=0 so nfsd grants no delegations. The
-          sysctl is host-wide and turns file leases off for every program.
-          true leaves the kernel default and removes the override.
+      nfs_conf:
+        description:
+          - Keys for /etc/nfs.conf.d/zz-ansible.conf, as a dict of section
+            names holding a dict of key and value. Sections and keys are
+            written in the order declared, values as given.
+          - Empty writes no file, and nfs.conf stays as the package ships it. A
+            key set to null is left out.
+          - After applying its changes the role asks nfsconf for the effective
+            value of every declared key and fails on a difference, which is
+            what another drop-in overriding one looks like.
+        type: dict
+        default: {}
+      nfs_cld_storagedir:
+        description:
+          - Directory for the nfsdcld client recovery database. The role
+            creates it and writes it as storagedir in the nfsdcld section of
+            the drop-in. Unset leaves the packaged location.
+          - A server that starts with an empty database grants no grace
+            period, so on a host that is rebuilt the directory belongs on
+            storage that survives the rebuild.
+        type: path
+      nfs_v3_services:
+        description:
+          - State of what only NFSv3 needs. false stops and masks rpcbind and
+            rpc-statd and runs rpc.mountd without listeners; true unmasks them
+            and removes the mountd override. Unset touches neither.
+          - mountd itself always runs, because nfsd asks it for export
+            lookups.
+          - This does not switch the protocol versions of the server; those are
+            nfs_conf keys.
         type: bool
-        default: true
-      nfs_mounts:
-        description: Client automounts
+      nfs_delegations:
+        description:
+          - Whether nfsd may grant delegations. The only switch for them on
+            every kernel is the sysctl fs.leases-enable, which is host-wide.
+            false writes 0, so every program on the host loses file leases;
+            true writes 1. Unset leaves the kernel value alone.
+          - The value is written to /etc/sysctl.d/90-ansible-nfs.conf and
+            applied at once. A delegation granted earlier stays until the
+            client returns it.
+        type: bool
+      nfs_required_mounts:
+        description: Paths that must be mountpoints for nfs-server and nfsdcld
+          to start, written as conditions in a drop-in for each unit. Empty
+          writes no condition.
         type: list
-        elements: dict
+        elements: path
         default: []
-        options:
-          src:
-            description: server:/export
-            type: str
-            required: true
-          path:
-            description: Local mountpoint
-            type: str
-            required: true
-          options:
-            description: Mount options; replaces nfs_mount_default_options when set
-            type: str
-      nfs_mount_default_options:
-        description: Mount options for every client mount without its own; empty mounts with the system defaults
-        type: str
-        default: ""
+      nfs_after_units:
+        description: Units nfs-server and nfsdcld are ordered after, in the
+          same drop-in. Empty adds no ordering.
+        type: list
+        elements: str
+        default: []

@@ -93,13 +93,13 @@
         - tailscale_enabled
     - role: storage/nfs
       tags: [nfs]
-      when: nfs_server_enabled or nfs_mounts | length > 0
+    - role: storage/mounts
+      tags: [mounts]
     - role: applications/docker
       tags: [docker]
       when: docker_enabled
     - role: storage/samba
       tags: [samba]
-      when: samba_enabled
     - role: network/firewall
       tags: [firewall]
       when: firewall_enabled

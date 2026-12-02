@@ -1,0 +1,41 @@
+---
+# One discovery daemon: daemon.want is true or false, never unset here.
+
+- name: "Samba | Install {{ daemon.package }}"
+  ansible.builtin.apt:
+    name: "{{ daemon.package }}"
+    state: present
+    install_recommends: false
+  when: daemon.want | bool
+
+- name: "Samba | Look for the units of {{ daemon.package }}"
+  ansible.builtin.command:
+    argv: ["systemctl", "cat", "{{ item }}"]
+  loop: "{{ daemon.units }}"
+  register: __samba_daemon_units
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# A unit that does not exist yet is one the install above would bring in a
+# real run; nothing can be done with it in a dry run.
+- name: "Samba | Report a daemon that would be installed and started (check mode) - {{ daemon.package }}"
+  ansible.builtin.debug:
+    msg: "{{ daemon.package }} would be enabled and started once installed"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - daemon.want | bool
+    - __samba_daemon_units.results | selectattr('rc', 'ne', 0) | list | length > 0
+
+# Units are listed in start order, a socket before its service. Stopping goes
+# the other way round: a socket cannot be stopped under its running service.
+- name: "Samba | Set the state of {{ daemon.package }}"
+  ansible.builtin.systemd_service:
+    name: "{{ item.item }}"
+    state: "{{ daemon.want | bool | ternary('started', 'stopped') }}"
+    enabled: "{{ daemon.want | bool }}"
+  loop: "{{ __samba_daemon_units.results if daemon.want | bool else __samba_daemon_units.results | reverse | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc == 0

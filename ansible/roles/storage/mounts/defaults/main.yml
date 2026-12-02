@@ -1,0 +1,4 @@
+---
+mounts: []
+mounts_default_options: {}
+mounts_credentials_dir: /etc/mount-credentials

@@ -11,7 +11,7 @@ unattended_upgrades_options:
   Automatic-Reboot: false
 
 packages_install_sets: [base, shell, network]
-packages_fullupgrade: true # the pbs role holds the kernel, ZFS and PBS packages; everything else follows the repositories
+packages_fullupgrade: false
 
 net_dns_configure: true
 net_dns_mode: dhcp
@@ -182,25 +182,43 @@ smartd_ata_timeout: 180
 smartd_mail_to: root # forwarded to the PBS notification system like ZED's mail
 
 ## NFSv4.2 server reachable from the storage bridge alone
-nfs_server_enabled: true
-nfs_threads: 16
-nfs_listen_address: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
+# One TCP port and nothing else: every other protocol version and UDP are off,
+# and what only NFSv3 needs (rpcbind, statd, mountd's own listeners) is stopped.
+nfs_conf:
+  nfsd:
+    threads: 16 # watch sockets-enqueued in /proc/fs/nfsd/pool_stats before raising
+    host: "{{ lookup('env', 'STORAGE_ADDR_FILESERVER') | ansible.utils.ipaddr('address') }}"
+    tcp: "y"
+    udp: "n"
+    vers3: "n"
+    vers4: "y"
+    vers4.0: "n"
+    vers4.1: "n"
+    vers4.2: "y"
+  mountd:
+    manage-gids: "y"
+nfs_v3_services: false
+# On the pool, so a rebuilt server keeps its client recovery database and grants the grace period
 nfs_cld_storagedir: /sata/system/nfs
-# Every client is squashed to the data owner (same uid Samba serves as): files born over either protocol look the same on the pool.
+# The server starts only with its datasets mounted: a failed pool import leaves it stopped instead of exporting empty directories
+nfs_after_units: [zfs-mount.service, zfs.target]
+nfs_required_mounts: [/sata/media, /sata/photos, /sata/personal, /sata/system/nfs]
 # No delegations: with a delegated timestamp nfsd ignores a modification time a client sets backwards and stamps
 # the return time instead, so anything that writes a file and then restores its date (Syncthing, rsync -t, cp -p,
 # tar -x) loses it. Open upstream and in Proxmox bug 7621; remove once the server runs a kernel with the fix.
-nfs_delegations_enabled: false
+nfs_delegations: false
+# Every client is squashed to the data owner (same uid Samba serves as): files born over either protocol look the same on the pool.
 nfs_export_default_options: [rw, sync, no_subtree_check, all_squash, anonuid=1000, anongid=1000]
+# The fsid is fixed because a dataset has no stable device identity: NFSv4 file handles then survive a rebuild
 nfs_exports:
   - { path: /sata/media, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1001 }
   - { path: /sata/photos, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1002 }
   - { path: /sata/personal, clients: ["172.17.17.0/24"], fsid: 5a0f7a1e-8f3e-4c1c-9b7b-6d2c0a7d1003 }
 
 ## Samba on lab VLAN only
-samba_enabled: true
-samba_mdns_enabled: true # Avahi
-samba_wsdd_enabled: true # WS-Discovery for Windows
+samba_mdns: false
+samba_wsdd: false
+samba_netbios: false
 samba_local_sid: "{{ lookup('env', 'FILESERVER_SAMBA_SID') }}"
 samba_users:
   - name: pggm95
@@ -224,6 +242,9 @@ samba_global:
   fruit:nfs_aces: "no"
   fruit:copyfile: "yes"
   fruit:model: MacSamba
+  server role: standalone server
+  disable netbios: "yes"
+  smb ports: "445"
 # Every share: writable for the authenticated user, group-writable files
 samba_share_defaults:
   browseable: "yes"
@@ -238,22 +259,35 @@ samba_share_defaults:
   fruit:metadata: stream
   fruit:wipe_intentionally_left_blank_rfork: "yes"
   fruit:delete_empty_adfiles: "yes"
+# vfs_recycle on top of the stack every share gets
+samba_share_presets:
+  recycle:
+    vfs objects: catia fruit streams_xattr recycle
+    recycle:touch: "yes"
+    recycle:keeptree: "yes"
+    recycle:versions: "yes"
+    recycle:exclude_dir: tmp quarantine
+    recycle:exclude: "~* *._* .DS_Store"
+    recycle:repository: .recycle
+# smbd starts only with its datasets mounted. Ordered after the mount service, never after zfs.target:
+# the packaged zfs-share.service sits between smbd and that target, and systemd breaks the cycle by dropping a start job.
+samba_after_units: [zfs-mount.service]
 samba_required_mounts: [/sata/media, /sata/photos, /sata/personal, /sata/apple]
 samba_shares:
   - name: Media
     path: /sata/media
   - name: Photos
     path: /sata/photos
-    recycle: true
+    presets: [recycle]
   - name: Personal
     path: /sata/personal
-    recycle: true
+    presets: [recycle]
   - name: iMazing
     path: /sata/apple/ios
     owner: 1000
     group: 1000
     # Modes come from the parent directory, so the share masks are dropped
-    # (null removes a key inherited from samba_share_defaults).
+    # (null writes no such key for this share, so Samba's default applies).
     options:
       inherit permissions: "yes"
       create mask: null
@@ -277,4 +311,3 @@ samba_shares:
 firewall_enabled: true
 firewall_trusted_interfaces: [eth1] # Storage bridge is trusted wholesale
 firewall_allow_tcp: [22, 445, 8007] # ssh, smb, pbs-ui
-firewall_allow_udp: [5353, 3702] # mdns (avahi), WS-Discovery (wsdd2)

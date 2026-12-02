@@ -1,40 +1,40 @@
 ---
-# ============================================================================
-# NFS Role
-# ============================================================================
-
-# Tagged always so that skipping a phase cannot drop the validation, and gated
-# on the tags the run was started with so that an unrelated invocation does not
-# drag it in.
-- name: NFS | Validate configuration
+- name: NFS | Validate the export paths
   ansible.builtin.assert:
     that:
-      - not nfs_server_enabled or nfs_exports | length > 0
       - nfs_exports | rejectattr('path', 'match', '^/') | list | length == 0
-      - nfs_exports | rejectattr('fsid', 'defined') | list | length == 0
-      - nfs_exports | map(attribute='fsid') | unique | length == nfs_exports | length
-      - nfs_exports | rejectattr('clients', 'defined') | list | length == 0
-      - nfs_mounts | rejectattr('path', 'match', '^/') | list | length == 0
-      - nfs_mounts | rejectattr('src', 'search', ':/') | list | length == 0
-      - nfs_threads | int >= 0
+      - nfs_exports | map(attribute='path') | unique | length == nfs_exports | length
     fail_msg: >-
-      Invalid nfs configuration. An enabled server needs exports; every export
-      needs an absolute path, a unique fsid and a clients list (got:
-      {{ nfs_exports | map(attribute='path') | list }}); every mount needs an
-      absolute path and a server:/export src.
-    success_msg: "Validated: nfs configuration"
+      Every export needs an absolute path, and no path may appear twice
+      (got: {{ nfs_exports | map(attribute='path') | list }}).
     quiet: true
-  tags: [always]
-  when:
-    - ansible_run_tags | select('match', '^(all|tagged|nfs(_.+)?)$') | list | length > 0
-    - "'nfs' not in ansible_skip_tags"
+
+- name: NFS | Validate the filesystem ids
+  ansible.builtin.assert:
+    that: __nfs_fsids | unique | length == __nfs_fsids | length
+    fail_msg: >-
+      Two exports declare the same fsid (got: {{ __nfs_fsids }}). The id
+      identifies one exported filesystem to its clients.
+    quiet: true
+  vars:
+    __nfs_fsids: "{{ nfs_exports | selectattr('fsid', 'defined') | map(attribute='fsid') | list }}"
+
+- name: NFS | Validate the required mounts
+  ansible.builtin.assert:
+    that: nfs_required_mounts | reject('match', '^/') | list | length == 0
+    fail_msg: >-
+      nfs_required_mounts takes absolute paths (got: {{ nfs_required_mounts }}).
+    quiet: true
+
+- name: NFS | Validate where the recovery directory is declared
+  ansible.builtin.assert:
+    that: nfs_cld_storagedir is none or 'storagedir' not in nfs_conf.get('nfsdcld', {})
+    fail_msg: >-
+      The nfsdcld storagedir is declared both as nfs_cld_storagedir
+      ({{ nfs_cld_storagedir }}) and in nfs_conf. Keep nfs_cld_storagedir:
+      the role creates that directory.
+    quiet: true
 
 - name: NFS | Server
   ansible.builtin.import_tasks: server.yml
-  when: nfs_server_enabled
-  tags: [nfs_server]
-
-- name: NFS | Client mounts
-  ansible.builtin.import_tasks: client.yml
-  when: nfs_mounts | length > 0
-  tags: [nfs_client]
+  when: nfs_exports | length > 0

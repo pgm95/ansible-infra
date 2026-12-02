@@ -123,9 +123,11 @@
     _smartd_capable: "{{ _smartd_unit_present and __smartd_probe.stdout_lines | default([]) | length > 0 }}"
     _smartd_disks: "{{ __smartd_probe.stdout_lines | default([]) }}"
 
-- name: Smartd | Report hosts without SMART-capable disks
-  ansible.builtin.debug:
-    msg: "WARNING: no SMART-capable disk found on {{ inventory_hostname }}; smartd stays stopped"
+- name: Smartd | Note a host without SMART-capable disks
+  ansible.builtin.set_stats:
+    data:
+      notices: ["smartd: no SMART-capable disk found; smartd stays stopped"]
+    per_host: true
   when: not _smartd_capable
 
 - name: Smartd | Apply pending reloads

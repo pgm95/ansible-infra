@@ -1,0 +1,235 @@
+---
+# One resolved entry per declared mount: its options with the credentials
+# option added, the name of its credentials file, and whether it is an
+# automount.
+- name: Mounts | Resolve each mount
+  ansible.builtin.set_fact:
+    _mounts: >-
+      {%- set out = [] -%}
+      {%- for mount in mounts -%}
+      {%- set cred = mounts_credentials_dir ~ '/' ~ (mount.path | regex_replace('^/', '') | replace('/', '-')) -%}
+      {%- set opts = [mount.options | default(mounts_default_options.get(mount.fstype | default(''), ''), true)] -%}
+      {%- if mount.credentials is defined -%}
+      {%- set _ = opts.append('credentials=' ~ cred) -%}
+      {%- endif -%}
+      {%- set joined = opts | select | join(',') | default('defaults', true) -%}
+      {%- set _ = out.append({'src': mount.src | default(''), 'path': mount.path, 'fstype': mount.fstype | default(''),
+                               'opts': joined, 'automount': 'x-systemd.automount' in joined,
+                               'state': mount.state | default('present'), 'credentials_file': cred,
+                               'has_credentials': mount.credentials is defined}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Mounts | Split the mounts by state
+  ansible.builtin.set_fact:
+    _mounts_present: "{{ _mounts | selectattr('state', 'equalto', 'present') | list }}"
+    _mounts_absent: "{{ _mounts | selectattr('state', 'equalto', 'absent') | list }}"
+
+- name: Mounts | Resolve automount unit names
+  ansible.builtin.command:
+    argv: ["systemd-escape", "-p", "--suffix=automount", "{{ item.path }}"]
+  loop: "{{ _mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __mounts_units
+  changed_when: false
+  check_mode: false
+
+# Mounts to remove ----------------------------------------------------------
+
+# The unit comes from the fstab line and outlives it until it is stopped.
+- name: Mounts | Stop the automount of a mount to remove
+  ansible.builtin.systemd_service:
+    name: "{{ item.stdout }}"
+    state: stopped
+  loop: "{{ __mounts_units.results | selectattr('item.state', 'equalto', 'absent') | list }}"
+  loop_control:
+    label: "{{ item.stdout }}"
+  register: __mounts_stopped
+  failed_when:
+    - __mounts_stopped is failed
+    - "'Could not find the requested service' not in __mounts_stopped.msg | default('')"
+
+# Unmounted first and on its own: the mount module only unmounts in the run
+# that removes the fstab line, so a share that was busy then would stay mounted
+# for good. A busy share fails here, before anything is forgotten.
+- name: Mounts | Unmount the mounts to remove
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    state: unmounted
+  loop: "{{ _mounts_absent }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Mounts | Forget the mounts to remove
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    state: absent
+    backup: true
+  loop: "{{ _mounts_absent }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __mounts_removed
+
+# The module removes the mountpoint only together with the fstab line. rmdir
+# takes an empty directory and nothing else, so it cannot reach into a share.
+- name: Mounts | Remove the empty mountpoint of a mount to remove
+  ansible.builtin.command:
+    argv: ["rmdir", "{{ item.path }}"]
+    removes: "{{ item.path }}"
+  loop: "{{ _mounts_absent }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Mounts | Remove the credentials file of a mount to remove
+  ansible.builtin.file:
+    path: "{{ item.credentials_file }}"
+    state: absent
+  loop: "{{ _mounts_absent }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+# Mounts to bring up --------------------------------------------------------
+
+- name: Mounts | Install the helper of each filesystem type
+  ansible.builtin.apt:
+    name: "{{ _mounts_present | map(attribute='fstype') | unique | map('extract', _mounts_packages) | unique | list }}"
+    state: present
+    install_recommends: false
+  when: _mounts_present | length > 0
+
+- name: Mounts | Create the credentials directory
+  ansible.builtin.file:
+    path: "{{ mounts_credentials_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: _mounts_present | selectattr('has_credentials') | list | length > 0
+
+# One file per entry, named after its mountpoint. No backup: an older copy
+# would keep a password that was rotated out.
+- name: Mounts | Write the credentials files
+  ansible.builtin.copy:
+    dest: "{{ mounts_credentials_dir }}/{{ item.path | regex_replace('^/', '') | replace('/', '-') }}"
+    content: |
+      username={{ item.credentials.username }}
+      password={{ item.credentials.password }}
+      {% if item.credentials.domain is defined %}
+      domain={{ item.credentials.domain }}
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ mounts | selectattr('credentials', 'defined') | rejectattr('state', 'defined') | list
+            + mounts | selectattr('credentials', 'defined') | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  no_log: true
+
+# Only while nothing is mounted there: once the share sits on the path its
+# ownership is the server's business and a chown would fail.
+- name: Mounts | Create mountpoints
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ _mounts_present }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: item.path not in ansible_facts['mounts'] | map(attribute='mount')
+
+# An automount entry is only written and its unit started below; mounting it
+# here would bypass the automount. Any other entry is written and mounted.
+- name: Mounts | Declare the mounts
+  ansible.posix.mount:
+    src: "{{ item.src }}"
+    path: "{{ item.path }}"
+    fstype: "{{ item.fstype }}"
+    opts: "{{ item.opts }}"
+    state: "{{ item.automount | ternary('present', 'mounted') }}"
+    backup: true
+  loop: "{{ _mounts_present }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __mounts_fstab
+
+- name: Mounts | Reload systemd after a change to fstab
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: __mounts_fstab is changed or __mounts_removed is changed
+
+# The unit exists only once fstab holds the line and systemd has read it, so a
+# dry run cannot start it.
+- name: Mounts | Start the automounts
+  ansible.builtin.systemd_service:
+    name: "{{ item.stdout }}"
+    state: started
+  loop: "{{ __mounts_units.results | selectattr('item.state', 'equalto', 'present') | selectattr('item.automount') | list }}"
+  loop_control:
+    label: "{{ item.stdout }}"
+  when: not ansible_check_mode
+
+- name: Mounts | Report automounts that would be started (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      Would start
+      {{ __mounts_units.results | selectattr('item.state', 'equalto', 'present') | selectattr('item.automount') | map(attribute='stdout') | join(', ') }}
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - __mounts_fstab is changed
+    - _mounts_present | selectattr('automount') | list | length > 0
+
+# Verification --------------------------------------------------------------
+# Read-only, so a dry run compares too. There a difference is what the run
+# would change, and is reported without stopping the play.
+
+- name: Mounts | Read what sits on each mountpoint
+  ansible.builtin.command:
+    argv: ["findmnt", "-n", "-o", "FSTYPE", "-M", "{{ item.path }}"]
+  loop: "{{ _mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: __mounts_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# An automount shows as autofs until it is first used; a mounted NFS share
+# reports nfs or nfs4 whichever of the two was declared.
+- name: Mounts | Assert every declared mount is in place
+  vars:
+    __mounts_missing: >-
+      {%- set out = [] -%}
+      {%- for result in __mounts_live.results if result.item.state == 'present' -%}
+      {%- set want = 'autofs' if result.item.automount else result.item.fstype[:3] -%}
+      {%- if result.stdout_lines | select('match', '^' ~ want) | list | length == 0 -%}
+      {%- set _ = out.append(result.item.path) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+  ansible.builtin.assert:
+    that: __mounts_missing | length == 0
+    fail_msg: >-
+      Declared mounts that are not in place: {{ __mounts_missing | join(', ') }}.
+      Check the server, the options and, for an SMB share, the credentials
+      (journalctl -b -k, systemctl status of the mount unit).
+    success_msg: "{{ _mounts_present | length }} mount(s) in place"
+    quiet: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Mounts | Assert every removed mount is gone
+  vars:
+    __mounts_left: >-
+      {{ __mounts_live.results | selectattr('item.state', 'equalto', 'absent') | selectattr('stdout', 'ne', '')
+         | map(attribute='item.path') | list }}
+  ansible.builtin.assert:
+    that: __mounts_left | length == 0
+    fail_msg: >-
+      Mounts declared absent that are still mounted: {{ __mounts_left | join(', ') }}.
+      Something keeps them busy; see what holds the path open.
+    quiet: true
+  ignore_errors: "{{ ansible_check_mode }}"

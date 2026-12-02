@@ -1,0 +1,39 @@
+---
+- name: Mounts | Validate the mountpoints
+  ansible.builtin.assert:
+    that:
+      - mounts | rejectattr('path', 'match', '^/') | list | length == 0
+      - mounts | map(attribute='path') | unique | length == mounts | length
+    fail_msg: >-
+      Every mount needs an absolute path, and no path may appear twice
+      (got: {{ mounts | map(attribute='path') | list }}).
+    quiet: true
+
+- name: Mounts | Validate what a mount to bring up declares
+  ansible.builtin.assert:
+    that:
+      - __mounts_wanted | rejectattr('src', 'defined') | list | length == 0
+      - __mounts_wanted | rejectattr('fstype', 'defined') | list | length == 0
+    fail_msg: >-
+      A mount needs src and fstype unless its state is absent (missing on:
+      {{ (__mounts_wanted | rejectattr('src', 'defined') | list + __mounts_wanted | rejectattr('fstype', 'defined') | list)
+         | map(attribute='path') | unique | list }}).
+    quiet: true
+  vars:
+    __mounts_wanted: >-
+      {{ mounts | rejectattr('state', 'defined') | list
+         + mounts | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
+
+- name: Mounts | Validate where credentials are declared
+  ansible.builtin.assert:
+    that: __mounts_misplaced | length == 0
+    fail_msg: >-
+      credentials belong to cifs entries only (got them on:
+      {{ __mounts_misplaced | map(attribute='path') | list }}).
+    quiet: true
+  vars:
+    __mounts_misplaced: "{{ mounts | selectattr('credentials', 'defined') | selectattr('fstype', 'defined') | rejectattr('fstype', 'equalto', 'cifs') | list }}"
+
+- name: Mounts | Remote shares
+  ansible.builtin.import_tasks: shares.yml
+  when: mounts | length > 0

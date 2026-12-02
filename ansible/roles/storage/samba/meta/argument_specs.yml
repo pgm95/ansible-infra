@@ -1,95 +1,151 @@
 ---
-# ============================================================================
-# Samba Role - Argument Specifications
-# ============================================================================
-# Run: ansible-doc -t role roles/storage/samba
-
 argument_specs:
   main:
-    short_description: Standalone SMB file server with declared shares
+    short_description: SMB file server with declared shares
     description:
-      - Installs Samba, and optionally avahi (mDNS) and wsdd2 (WS-Discovery) for discovery
-      - Renders smb.conf from declared global options and shares (optional recycle bin); undeclared settings stay at Samba's defaults
-      - Applies the local SID and the Samba user passwords from declared values
-      - Gates smbd on its datasets being mounted; validates with testparm
+      - Runs Samba as a file server on a host that declares shares. A host
+        that declares none is not touched, so the role is listed in a play
+        without a condition. Mounting shares is the storage/mounts role.
+      - Installs the samba package without its recommended packages, which
+        are the domain controller, winbind and the Python tooling. It renders
+        smb.conf from the declared global options and shares, and enables and
+        starts smbd.
+      - The role writes no smb.conf key of its own. Values are written as
+        given, so a Samba boolean is the string yes or no, and a key set to
+        null is left out. Whatever is not declared stays at Samba's default.
+      - It owns smb.conf whole, because Samba has no drop-in directory.
+        testparm checks the file before it replaces the old one, and after
+        writing the role fails on any parameter Samba does not know, which is
+        how a misspelled key shows.
+      - A share's options are merged in a fixed order. samba_share_defaults
+        come first, then the presets the share names, then its own options,
+        and a later value wins.
+      - Identity that Samba would otherwise generate at first start is applied
+        from declared values, so a rebuilt host is the same server to its
+        clients. That covers the local SID and the Samba passwords of
+        existing system users. A password cannot be read back, so a short
+        hash of it is kept in the description of the Samba account, and the
+        password is set again only when that hash differs. An account that
+        predates this is therefore set once more on its first run.
+      - The Samba package always ships the NetBIOS daemon next to smbd. Its
+        state and that of the two discovery daemons are applied only where
+        declared, and what was declared is checked against the running units
+        afterwards.
+      - A native ZFS mount has no systemd mount unit, so smbd cannot be bound
+        to its datasets with RequiresMountsFor. samba_required_mounts writes a
+        mountpoint condition per path, which leaves smbd stopped, not failed,
+        when a pool is missing.
+      - A change to smb.conf reloads smbd and keeps sessions. A new local SID
+        restarts it.
+      - No phase tags. The role runs or is skipped as a whole with the samba
+        tag.
 
     options:
-      samba_enabled:
-        description: Install and configure Samba
-        type: bool
-        default: false
-      samba_global:
-        description: "[global] options; server role, disable netbios and smb ports are fixed by the role"
-        type: dict
-        default: {}
       samba_shares:
-        description: Share definitions
+        description:
+          - Shares rendered to smb.conf. Declaring at least one is what makes
+            the host a server.
+          - Empty leaves the host without Samba.
         type: list
         elements: dict
         default: []
         options:
           name:
-            description: Share name
+            description: Share name, as clients see it
             type: str
             required: true
           path:
-            description: Exported directory
-            type: str
+            description: Directory the share serves, as an absolute path
+            type: path
             required: true
+          presets:
+            description: Names of entries in samba_share_presets merged into
+              this share, in the order listed
+            type: list
+            elements: str
           options:
-            description: Share options merged over samba_share_defaults
+            description: Options of this share alone, merged last
             type: dict
-            default: {}
-          recycle:
-            description: Add the vfs_recycle module and samba_recycle_options
-            type: bool
-            default: false
           owner:
-            description: Ensure the path exists owned by this user (mode untouched)
-            type: raw
+            description: Makes the role ensure the path exists as a directory
+              owned by this user, by name or numeric id. Its mode is never
+              touched. Unset leaves the path alone.
+            type: str
           group:
-            description: Group for the ensured path
-            type: raw
+            description: Group of the ensured directory, by name or numeric
+              id. Unset uses the owner.
+            type: str
       samba_share_defaults:
-        description: Options every share gets first
+        description: Options every share gets first. Empty adds none.
         type: dict
         default: {}
-      samba_recycle_options:
-        description: Options added to shares with recycle true
+      samba_share_presets:
+        description: Named sets of share options a share can ask for by name,
+          as a dict of preset name to a dict of options. Empty defines none.
         type: dict
-      samba_required_mounts:
-        description: Mountpoints smbd is gated on
-        type: list
-        elements: str
-        default: []
+        default: {}
+      samba_global:
+        description: Options of the global section, written in the order
+          declared. Empty writes a global section without keys.
+        type: dict
+        default: {}
       samba_users:
-        description: Existing system users given a Samba password
+        description: System users given a Samba password. Each must exist on
+          the host already. Empty leaves the Samba user database alone.
         type: list
         elements: dict
         default: []
         options:
           name:
-            description: System user name
+            description: Name of the system user
             type: str
             required: true
           password:
-            description: Samba password
+            description: Samba password of the user. Not needed on an entry
+              with state absent.
             type: str
-            required: true
             no_log: true
+          state:
+            description: absent deletes the Samba account and leaves the
+              system user alone. An entry without it is kept with its password.
+            type: str
+            choices: [present, absent]
       samba_local_sid:
-        description: Local machine SID; empty keeps the generated one
+        description:
+          - Local machine SID, applied when the server holds another. Unset
+            keeps the one Samba generated.
+          - It matters only where NT ACLs are stored on disk, and is keyed to
+            the NetBIOS name.
         type: str
-        default: ""
-      samba_mdns_enabled:
-        description: Run avahi so the server is advertised over mDNS
+      samba_netbios:
+        description:
+          - State of nmbd, the NetBIOS name service. false stops and masks it,
+            true unmasks, enables and starts it. Unset leaves it as the
+            package set it up.
+          - Whether smbd itself speaks NetBIOS is a key of samba_global. nmbd
+            refuses to start while that key disables NetBIOS, so true here
+            needs it enabled there.
         type: bool
-        default: false
-      samba_wsdd_enabled:
-        description: Run wsdd2 for Windows discovery
+      samba_mdns:
+        description: State of avahi-daemon, through which smbd advertises
+          itself over mDNS. true installs, enables and starts it, false stops
+          and disables it where it is installed. Unset touches nothing.
         type: bool
-        default: false
-      samba_services:
-        description: Services kept enabled and running
+      samba_wsdd:
+        description: State of wsdd2, the WS-Discovery responder that lists the
+          server on Windows clients. true installs, enables and starts it,
+          false stops and disables it where it is installed. Unset touches
+          nothing.
+        type: bool
+      samba_required_mounts:
+        description: Paths that must be mountpoints for smbd to start, written
+          as conditions in a drop-in for the unit. Empty writes no condition.
+        type: list
+        elements: path
+        default: []
+      samba_after_units:
+        description: Units smbd is ordered after, in the same drop-in. Empty
+          adds no ordering.
         type: list
         elements: str
+        default: []

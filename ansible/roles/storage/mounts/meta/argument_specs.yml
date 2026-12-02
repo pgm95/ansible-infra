@@ -1,0 +1,89 @@
+---
+argument_specs:
+  main:
+    short_description: Mount remote shares over NFS or SMB, as declared
+    description:
+      - Mounts the network shares a host declares. A host that declares none
+        is not touched, so the role is listed in a play without a condition.
+      - For each entry it installs the helper package of the filesystem type,
+        creates the mountpoint, writes one fstab entry, and brings the share
+        up. An entry whose options ask for a systemd automount gets its
+        automount unit started, since mounting it directly would bypass the
+        automount; any other entry is mounted now.
+      - The role adds no mount option of its own, with one exception. An entry
+        with credentials gets a credentials option that points at a file the
+        role writes, readable by root only, so the password never appears in
+        fstab.
+      - Helper packages are installed without their recommended packages.
+      - Network shares only. Local filesystems and swap are not its business.
+      - A changed password is written to the credentials file at once but a
+        share that is already mounted keeps the session it has; it uses the new
+        one at its next mount.
+      - Removing an entry from the list leaves its fstab line, its mount and
+        its credentials file in place. An entry with state absent is what
+        removes them, after which the entry itself can go.
+      - After applying, the role asks findmnt what sits on each mountpoint and
+        fails when a declared mount is not in place or a removed one still is.
+
+    options:
+      mounts:
+        description: Shares this host mounts, one fstab entry each. Empty
+          leaves the host and its fstab as they are.
+        type: list
+        elements: dict
+        default: []
+        options:
+          src:
+            description: What to mount. server:/path for NFS, //server/share
+              for SMB. Not needed on an entry with state absent.
+            type: str
+          path:
+            description: Local mountpoint, as an absolute path. Created when
+              nothing is mounted there yet.
+            type: path
+            required: true
+          fstype:
+            description: Filesystem type of the entry. nfs lets the options or
+              the kernel choose the protocol version; nfs4 fixes version 4.
+              Not needed on an entry with state absent.
+            type: str
+            choices: [nfs, nfs4, cifs]
+          options:
+            description: Mount options for this entry, in place of the default
+              options of its filesystem type
+            type: str
+          state:
+            description: absent stops the automount, unmounts the share, and
+              removes its fstab line, its mountpoint and its credentials file.
+              An entry without it is mounted.
+            type: str
+            choices: [present, absent]
+          credentials:
+            description: Account for an SMB share. Written to a file under
+              mounts_credentials_dir and referenced from the entry's options.
+            type: dict
+            options:
+              username:
+                description: Account name
+                type: str
+                required: true
+              password:
+                description: Password of the account
+                type: str
+                required: true
+                no_log: true
+              domain:
+                description: Domain or workgroup of the account. Unset writes
+                  none.
+                type: str
+      mounts_default_options:
+        description: Mount options for entries without their own, as a dict of
+          filesystem type to option string. A type that is not listed gets
+          defaults, the fstab keyword for no options.
+        type: dict
+        default: {}
+      mounts_credentials_dir:
+        description: Directory the role keeps credentials files in, one per
+          entry that declares credentials
+        type: path
+        default: /etc/mount-credentials

@@ -1347,9 +1347,157 @@
       ],
       "description": "Swarm node availability"
     },
-    "samba_enabled": {
-      "type": "boolean",
-      "description": "Install and configure the SMB server"
+    "samba_shares": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "owner": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Shares rendered to smb.conf; declaring one makes the host a server"
+    },
+    "samba_share_defaults": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "null"
+        ]
+      },
+      "description": "Options every share gets first"
+    },
+    "samba_share_presets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "description": "Named sets of share options a share asks for by name"
+    },
+    "samba_global": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "null"
+        ]
+      },
+      "description": "Options of the global section, written as declared"
+    },
+    "samba_users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "System users given a Samba password"
+    },
+    "samba_local_sid": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Local machine SID"
+    },
+    "samba_netbios": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "State of nmbd; false stops and masks it"
+    },
+    "samba_mdns": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "State of avahi-daemon"
+    },
+    "samba_wsdd": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "State of wsdd2"
+    },
+    "samba_required_mounts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Paths that must be mountpoints for smbd to start"
+    },
+    "samba_after_units": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Units smbd is ordered after"
     },
     "zfs_hostid": {
       "type": "string",
@@ -1481,43 +1629,23 @@
       "minimum": 0,
       "description": "SCSI command timeout for ATA disks in seconds (0 = default)"
     },
-    "nfs_server_enabled": {
-      "type": "boolean",
-      "description": "Run the NFSv4.2-only server"
-    },
-    "nfs_threads": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "nfsd threads (0 = packaged default)"
-    },
-    "nfs_listen_address": {
-      "type": "string",
-      "description": "Address nfsd binds"
-    },
-    "nfs_cld_storagedir": {
-      "type": "string",
-      "description": "nfsdcld client-recovery database directory"
-    },
     "nfs_exports": {
       "type": "array",
       "items": {
         "type": "object",
         "required": [
           "path",
-          "clients",
-          "fsid"
+          "clients"
         ],
         "properties": {
           "path": {
-            "type": "string",
-            "pattern": "^/"
+            "type": "string"
           },
           "clients": {
             "type": "array",
             "items": {
               "type": "string"
-            },
-            "minItems": 1
+            }
           },
           "options": {
             "type": "array",
@@ -1531,33 +1659,59 @@
         },
         "additionalProperties": false
       },
-      "description": "NFS exports with pinned fsids"
+      "description": "Exports rendered to /etc/exports; declaring one makes the host a server"
     },
     "nfs_export_default_options": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Options every export gets first"
+      "description": "Export options every entry gets before its own"
+    },
+    "nfs_conf": {
+      "type": "object",
+      "description": "Keys for the nfs.conf drop-in: section, then key and value"
+    },
+    "nfs_cld_storagedir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Directory for the nfsdcld client recovery database"
+    },
+    "nfs_v3_services": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "false stops and masks rpcbind and rpc-statd and runs mountd without listeners; true undoes it"
+    },
+    "nfs_delegations": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Whether nfsd may grant delegations, through the host-wide sysctl fs.leases-enable"
     },
     "nfs_required_mounts": {
       "type": "array",
       "items": {
-        "type": "string",
-        "pattern": "^/"
+        "type": "string"
       },
-      "description": "Mountpoints the server waits for"
+      "description": "Paths that must be mountpoints for the server units to start"
     },
-    "nfs_delegations_enabled": {
-      "type": "boolean",
-      "description": "false disables file leases host-wide (fs.leases-enable=0) so nfsd grants no delegations"
+    "nfs_after_units": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Units the server units are ordered after"
     },
-    "nfs_mounts": {
+    "mounts": {
       "type": "array",
       "items": {
         "type": "object",
         "required": [
-          "src",
           "path"
         ],
         "properties": {
@@ -1565,139 +1719,60 @@
             "type": "string"
           },
           "path": {
+            "type": "string"
+          },
+          "fstype": {
             "type": "string",
-            "pattern": "^/"
+            "enum": [
+              "nfs",
+              "nfs4",
+              "cifs"
+            ]
           },
           "options": {
             "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "description": "Client automounts"
-    },
-    "nfs_mount_default_options": {
-      "type": "string",
-      "description": "Options for client mounts without their own"
-    },
-    "samba_global": {
-      "type": "object",
-      "additionalProperties": {
-        "type": [
-          "string",
-          "integer",
-          "null"
-        ]
-      },
-      "description": "[global] options; server role, disable netbios and smb ports are fixed by the role"
-    },
-    "samba_shares": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "name",
-          "path"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
           },
-          "path": {
-            "type": "string",
-            "pattern": "^/"
-          },
-          "options": {
+          "credentials": {
             "type": "object",
-            "additionalProperties": {
-              "type": [
-                "string",
-                "integer",
-                "null"
-              ]
-            }
+            "required": [
+              "username",
+              "password"
+            ],
+            "properties": {
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "domain": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           },
-          "recycle": {
-            "type": "boolean"
-          },
-          "owner": {
-            "type": [
-              "integer",
-              "string"
-            ]
-          },
-          "group": {
-            "type": [
-              "integer",
-              "string"
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
             ]
           }
         },
         "additionalProperties": false
       },
-      "description": "Share definitions"
+      "description": "Remote shares this host mounts"
     },
-    "samba_share_defaults": {
+    "mounts_default_options": {
       "type": "object",
       "additionalProperties": {
-        "type": [
-          "string",
-          "integer",
-          "null"
-        ]
-      },
-      "description": "Options every share gets first"
-    },
-    "samba_recycle_options": {
-      "type": "object",
-      "description": "Options added to shares with recycle true"
-    },
-    "samba_required_mounts": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "pattern": "^/"
-      },
-      "description": "Mountpoints smbd waits for"
-    },
-    "samba_users": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "name",
-          "password"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "password": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "description": "Existing system users given a Samba password"
-    },
-    "samba_local_sid": {
-      "type": "string",
-      "description": "Local machine SID"
-    },
-    "samba_mdns_enabled": {
-      "type": "boolean",
-      "description": "mDNS advertisement via avahi"
-    },
-    "samba_wsdd_enabled": {
-      "type": "boolean",
-      "description": "Windows discovery via wsdd"
-    },
-    "samba_services": {
-      "type": "array",
-      "items": {
         "type": "string"
       },
-      "description": "Services kept running"
+      "description": "Mount options per filesystem type for entries without their own"
+    },
+    "mounts_credentials_dir": {
+      "type": "string",
+      "description": "Directory the credentials files of cifs entries are kept in"
     },
     "pbs_enabled": {
       "type": "boolean",
@@ -2070,40 +2145,6 @@
             "const": "manager"
           }
         }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "samba_enabled": {
-            "const": true
-          }
-        },
-        "required": [
-          "samba_enabled"
-        ]
-      },
-      "then": {
-        "required": [
-          "samba_shares"
-        ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "nfs_server_enabled": {
-            "const": true
-          }
-        },
-        "required": [
-          "nfs_server_enabled"
-        ]
-      },
-      "then": {
-        "required": [
-          "nfs_exports"
-        ]
       }
     }
   ],

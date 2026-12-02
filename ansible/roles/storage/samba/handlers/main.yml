@@ -1,6 +1,4 @@
 ---
-# Samba role handlers
-
 - name: Samba | Reload systemd
   ansible.builtin.systemd_service:
     daemon_reload: true
@@ -12,7 +10,7 @@
     state: reloaded
   when: _samba_units_present | default(true) | bool
 
-# Identity changes (SID) need a restart.
+# A new local SID needs a restart.
 - name: Samba | Restart smbd
   ansible.builtin.systemd_service:
     name: smbd

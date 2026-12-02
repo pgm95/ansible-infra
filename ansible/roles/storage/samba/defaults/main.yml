@@ -1,80 +1,12 @@
 ---
-# ============================================================================
-# Samba Role - User-Configurable Variables
-# ============================================================================
-# Variable naming convention:
-#   __var      = Internal (computed/consumed within single task file)
-#   _var       = Interface (passed between tasks/templates/handlers)
-#   role_var   = Role output (computed, used across task files)
-#
-# Purpose: a standalone SMB file server. smb.conf is rendered from declared
-# data only: the role adds the few [global] keys its own behaviour depends on
-# and nothing else, so every other setting is Samba's default until the
-# inventory says otherwise. Identity that would otherwise be generated on first
-# start (the local SID, the Samba user database) is applied from declared
-# values so a rebuilt host is the same server to its clients. smbd is gated on
-# its datasets being mounted.
-
-# ============================================================================
-# Role Enablement
-# ============================================================================
-
-samba_enabled: false # (boolean) Install and configure Samba
-
-# ============================================================================
-# Global Configuration
-# ============================================================================
-# Rendered verbatim into [global], so booleans are written as yes/no and a
-# key set to null is dropped. Three keys are fixed by the role and cannot be
-# overridden, because the role's own tasks depend on them: server role
-# (standalone, the local SID is applied), disable netbios and smb ports (nmbd
-# is masked; discovery is mDNS and WS-Discovery).
-
-samba_global: {} # (dict) [global] options (workgroup, interfaces, protocol and encryption policy, vfs_fruit globals, ...)
-
-# ============================================================================
-# Shares
-# ============================================================================
-# Each share: {name, path, options, recycle, owner, group}. options merge over
-# samba_share_defaults; recycle true appends the vfs_recycle module to the
-# share's vfs objects and adds samba_recycle_options. owner/group make the role
-# ensure the path exists as a directory with that ownership (mode untouched).
-
-samba_shares: [] # (list) Share definitions
-
-samba_share_defaults: {} # (dict) Options every share gets first (masks, vfs objects, ...); empty leaves Samba's defaults
-
-samba_recycle_options: # (dict) Options added to a share with recycle true
-  recycle:touch: "yes"
-  recycle:keeptree: "yes"
-  recycle:versions: "yes"
-  recycle:exclude_dir: tmp quarantine
-  recycle:exclude: "~* *._* .DS_Store"
-  recycle:repository: .recycle
-
-samba_required_mounts: [] # (list) Mountpoints smbd waits for (dataset roots behind the share paths)
-
-# ============================================================================
-# Identity
-# ============================================================================
-
-samba_users: [] # (list) {name, password}. Existing system users given a Samba password
-samba_local_sid: "" # (string) Local machine SID applied with net setlocalsid; empty leaves the generated one
-
-# ============================================================================
-# Discovery
-# ============================================================================
-
-# Both off by default: clients reach the server by name or address. Each one
-# installs and runs its own daemon; a disabled one is left as it is, not
-# removed. NetBIOS browsing is never offered (nmbd is masked).
-
-samba_mdns_enabled: false # (boolean) Run avahi so smbd advertises itself over mDNS/Bonjour (macOS Finder, Time Machine discovery)
-samba_wsdd_enabled: false # (boolean) Run wsdd2 (WS-Discovery) so Windows 10+ lists the server under Network
-
-# ============================================================================
-# Service Management
-# ============================================================================
-
-samba_services: # (list) Systemd services kept enabled and running
-  - smbd
+samba_shares: []
+samba_share_defaults: {}
+samba_share_presets: {}
+samba_global: {}
+samba_users: []
+samba_local_sid: null
+samba_netbios: null
+samba_mdns: null
+samba_wsdd: null
+samba_required_mounts: []
+samba_after_units: []

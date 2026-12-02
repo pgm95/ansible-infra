@@ -1,0 +1,6 @@
+---
+# The helper package each filesystem type needs for mount(8) to handle it.
+_mounts_packages:
+  nfs: nfs-common
+  nfs4: nfs-common
+  cifs: cifs-utils

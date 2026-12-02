@@ -1,0 +1,299 @@
+---
+- name: Samba | Split the users by state
+  ansible.builtin.set_fact:
+    _samba_users_present: >-
+      {{ samba_users | rejectattr('state', 'defined') | list
+         + samba_users | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
+    _samba_users_absent: "{{ samba_users | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
+
+- name: Samba | Read the system users
+  ansible.builtin.getent:
+    database: passwd
+  check_mode: false
+  when: _samba_users_present | length > 0
+
+- name: Samba | Assert the system users exist
+  ansible.builtin.assert:
+    that: __samba_no_account | length == 0
+    fail_msg: >-
+      Samba users without a system account: {{ __samba_no_account | join(', ') }}.
+      A Samba user is an existing system user given a Samba password; declare
+      the account for the users role first.
+    quiet: true
+  vars:
+    __samba_no_account: "{{ _samba_users_present | map(attribute='name') | difference(ansible_facts['getent_passwd'] | default({}) | list) }}"
+  when: _samba_users_present | length > 0
+
+- name: Samba | Install the server
+  ansible.builtin.apt:
+    name: samba
+    state: present
+    install_recommends: false
+  register: __samba_pkg
+
+- name: Samba | Record whether the units exist
+  ansible.builtin.set_fact:
+    _samba_units_present: "{{ not (ansible_check_mode and __samba_pkg is changed) }}"
+
+# Identity. Debian starts smbd on install with a generated SID.
+- name: Samba | Read the local SID
+  ansible.builtin.command:
+    cmd: net getlocalsid
+  register: __samba_sid
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - samba_local_sid is not none
+    - _samba_units_present
+
+- name: Samba | Apply the declared local SID
+  ansible.builtin.command:
+    argv: ["net", "setlocalsid", "{{ samba_local_sid }}"]
+  changed_when: true
+  notify: Samba | Restart smbd
+  when:
+    - samba_local_sid is not none
+    - _samba_units_present
+    - not ansible_check_mode
+    - __samba_sid.stdout is not search(samba_local_sid | regex_escape)
+
+- name: Samba | Report a pending local SID change (check mode)
+  ansible.builtin.debug:
+    msg: "The local SID would change to {{ samba_local_sid }} (got: {{ __samba_sid.stdout | default('unknown') }})"
+  changed_when: true
+  when:
+    - samba_local_sid is not none
+    - _samba_units_present
+    - ansible_check_mode
+    - __samba_sid.stdout | default('') is not search(samba_local_sid | regex_escape)
+
+# A Samba password cannot be read back. A short hash of it is kept in the
+# account description, so a rotated password shows as a change and an
+# unchanged one is left alone.
+- name: Samba | Read the Samba accounts of declared users
+  ansible.builtin.command:
+    argv: ["pdbedit", "-L", "-v", "-u", "{{ item.name }}"]
+  loop: "{{ samba_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: __samba_db_users
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when: _samba_units_present
+
+- name: Samba | Work out what each Samba account needs
+  ansible.builtin.set_fact:
+    _samba_account_actions: >-
+      {%- set out = [] -%}
+      {%- for result in __samba_db_users.results | default([]) -%}
+      {%- set user = result.item -%}
+      {%- set exists = result.rc | default(1) == 0 -%}
+      {%- set mark = 'ansible:' ~ ((user.name ~ ':' ~ user.password | default('')) | hash('sha256'))[:12] -%}
+      {%- set marked = result.stdout_lines | default([]) | select('match', '^Account desc:\\s+' ~ mark ~ '$') | list | length > 0 -%}
+      {%- if user.state | default('present') == 'absent' -%}
+      {%- if exists -%}{%- set _ = out.append({'name': user.name, 'action': 'delete'}) -%}{%- endif -%}
+      {%- elif not exists -%}
+      {%- set _ = out.append({'name': user.name, 'action': 'create', 'mark': mark}) -%}
+      {%- elif not marked -%}
+      {%- set _ = out.append({'name': user.name, 'action': 'update', 'mark': mark}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+  no_log: true
+
+- name: Samba | Report pending Samba account changes (check mode)
+  ansible.builtin.debug:
+    msg: "Would {{ item.action }} the Samba account {{ item.name }}"
+  loop: "{{ _samba_account_actions }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  when: ansible_check_mode
+
+- name: Samba | Delete Samba accounts declared absent
+  ansible.builtin.command:
+    argv: ["pdbedit", "-x", "-u", "{{ item.name }}"]
+  loop: "{{ _samba_account_actions | selectattr('action', 'equalto', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  when: not ansible_check_mode
+
+# smbpasswd takes the password twice on stdin; there is no module for it.
+- name: Samba | Set the password of new and changed Samba accounts
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      printf '%s\n%s\n' "$SMB_PASSWORD" "$SMB_PASSWORD" | smbpasswd -s {{ '-a' if item.action == 'create' else '' }} {{ item.name }}
+      smbpasswd -e {{ item.name }} >/dev/null
+      pdbedit -u {{ item.name }} -N {{ item.mark }} >/dev/null
+    executable: /bin/bash
+  environment:
+    SMB_PASSWORD: "{{ (samba_users | selectattr('name', 'equalto', item.name) | first).password }}"
+  loop: "{{ _samba_account_actions | rejectattr('action', 'equalto', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Samba | Ensure share directories exist # noqa: risky-file-permissions (the mode is the data's own)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group | default(item.owner) }}"
+  loop: "{{ samba_shares | selectattr('owner', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Samba | Deploy smb.conf
+  ansible.builtin.template:
+    src: samba_smb.conf.j2
+    dest: /etc/samba/smb.conf
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    validate: testparm -s %s
+  notify: Samba | Reload smbd
+
+# testparm accepts a parameter it does not know and only says so, which is
+# what a misspelled key in a declared dict looks like.
+# testparm accepts a parameter it does not know and only says so, which is
+# what a misspelled key in a declared dict looks like. In a dry run this reads
+# the file as it is before the change.
+- name: Samba | Ask Samba which parameters it does not know
+  ansible.builtin.command:
+    cmd: testparm -s /etc/samba/smb.conf
+  register: __samba_testparm
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _samba_units_present
+
+- name: Samba | Refuse parameters Samba does not know
+  ansible.builtin.assert:
+    that: __samba_unknown | length == 0
+    fail_msg: >-
+      smb.conf holds parameters Samba ignores:
+      {{ __samba_unknown | map('regex_replace', '^.*encountered: ', '') | join(', ') }}.
+      Correct the key in samba_global, samba_share_defaults, a preset or the
+      share's options.
+    quiet: true
+  vars:
+    __samba_unknown: "{{ __samba_testparm.stderr_lines | default([]) | select('search', 'Unknown parameter encountered') | list }}"
+  when: _samba_units_present
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Samba | Unit conditions and ordering
+  when: samba_required_mounts | length > 0 or samba_after_units | length > 0
+  block:
+    - name: Samba | Ensure the smbd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/smbd.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Samba | Bind smbd to its mounts and its order
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/smbd.service.d/storage.conf
+        content: |
+          # Managed by Ansible - storage/samba role
+          [Unit]
+          {% if samba_after_units | length > 0 %}
+          After={{ samba_after_units | join(' ') }}
+          {% endif %}
+          {% for path in samba_required_mounts | unique %}
+          ConditionPathIsMountPoint={{ path }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Samba | Reload systemd
+
+- name: Samba | NetBIOS name service
+  ansible.builtin.systemd_service:
+    name: nmbd
+    state: "{{ samba_netbios | bool | ternary('started', 'stopped') }}"
+    enabled: "{{ samba_netbios | bool }}"
+    masked: "{{ not samba_netbios | bool }}"
+  when:
+    - samba_netbios is not none
+    - _samba_units_present
+
+- name: Samba | Discovery daemons
+  ansible.builtin.include_tasks: discovery.yml
+  loop:
+    - { want: "{{ samba_mdns }}", package: avahi-daemon, units: [avahi-daemon.socket, avahi-daemon.service] }
+    - { want: "{{ samba_wsdd }}", package: wsdd2, units: [wsdd2.service] }
+  loop_control:
+    loop_var: daemon
+    label: "{{ daemon.package }}"
+  when: daemon.want is not none
+
+- name: Samba | Apply pending changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Samba | Enable and start smbd
+  ansible.builtin.systemd_service:
+    name: smbd
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: _samba_units_present
+
+# Read-only, so a dry run compares too. There a difference is what the run
+# would change, and is reported without stopping the play.
+- name: Samba | Verify the daemons
+  when: _samba_units_present
+  block:
+    - name: Samba | Read the state of smbd and the declared daemons
+      ansible.builtin.command:
+        argv: ["systemctl", "is-active", "{{ item.unit }}"]
+      loop: "{{ __samba_daemons | selectattr('want', 'ne', none) | list }}"
+      loop_control:
+        label: "{{ item.unit }}"
+      register: __samba_live
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      vars:
+        __samba_daemons:
+          - { unit: smbd.service, want: true }
+          - { unit: nmbd.service, want: "{{ samba_netbios }}" }
+          - { unit: avahi-daemon.service, want: "{{ samba_mdns }}" }
+          - { unit: wsdd2.service, want: "{{ samba_wsdd }}" }
+
+    - name: Samba | Assert smbd is active
+      ansible.builtin.assert:
+        that: __samba_live.results[0].stdout == 'active'
+        fail_msg: >-
+          smbd is {{ __samba_live.results[0].stdout }}. With mount conditions
+          declared this usually means one of them is not a live mountpoint
+          ({{ samba_required_mounts | join(', ') | default('none declared', true) }});
+          check systemctl status smbd.
+        success_msg: "smbd active with {{ samba_shares | length }} share(s)"
+        quiet: true
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Samba | Assert the declared daemons are in their declared state
+      vars:
+        __samba_off: >-
+          {%- set out = [] -%}
+          {%- for result in __samba_live.results[1:] if (result.stdout == 'active') != (result.item.want | bool) -%}
+          {%- set _ = out.append(result.item.unit ~ ' is ' ~ result.stdout) -%}
+          {%- endfor -%}
+          {{ out }}
+      ansible.builtin.assert:
+        that: __samba_off | length == 0
+        fail_msg: >-
+          Daemons not in their declared state: {{ __samba_off | join(', ') }}
+          (declared: netbios {{ samba_netbios }}, mdns {{ samba_mdns }}, wsdd {{ samba_wsdd }}).
+        quiet: true
+      ignore_errors: "{{ ansible_check_mode }}"

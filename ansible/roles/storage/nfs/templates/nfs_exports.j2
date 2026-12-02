@@ -1,7 +1,7 @@
 # Managed by Ansible - storage/nfs role
-# One line per dataset, real paths, pinned fsids. NFSv4 clients mount the
-# server path directly; there is no pseudo-root export.
+# One line per export, as declared.
 {% for export in nfs_exports %}
-{{ export.path }}{% for client in export.clients %} {{ client }}({{ (nfs_export_default_options + (export.options | default([])) + ['fsid=' ~ export.fsid]) | join(',') }}){% endfor %}
+{% set opts = nfs_export_default_options + (export.options | default([])) + (['fsid=' ~ export.fsid] if export.fsid is defined else []) %}
+{{ export.path }}{% for client in export.clients %} {{ client }}{{ '(' ~ opts | join(',') ~ ')' if opts | length > 0 else '' }}{% endfor %}
 
 {% endfor %}

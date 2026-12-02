@@ -271,27 +271,32 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 # smartd_ata_timeout: 0              # (integer) SCSI command timeout for ATA disks (0 = kernel default)
 
 ## Role: storage/nfs
-# nfs_server_enabled: false          # (boolean) NFSv4.2-only server
-# nfs_threads: 0                     # (integer) nfsd threads (0 = packaged default)
-# nfs_listen_address: ""             # (string) Address nfsd binds (empty = all)
-# nfs_cld_storagedir: ""             # (string) nfsdcld database directory (keep it on the pool)
-# nfs_exports: []                    # (list) {path, clients, options, fsid}
-# nfs_export_default_options: []     # (list) Options every export gets first (rw, squash, anonuid: inventory policy)
-# nfs_required_mounts: []            # (list) Mountpoints the server waits for (default: export paths)
-# nfs_delegations_enabled: true      # (boolean) false disables file leases host-wide so nfsd grants no delegations
-# nfs_mounts: []                     # (list) Client automounts {src, path, options}
-# nfs_mount_default_options: ""      # (string) Options for client mounts without their own (empty = system defaults)
+# nfs_exports: []                    # (list) {path, clients, options, fsid}; declaring one makes the host a server
+# nfs_export_default_options: []     # (list) Options every export gets first
+# nfs_conf: {}                       # (dict) section -> key -> value for the nfs.conf drop-in
+# nfs_cld_storagedir: null           # (path) nfsdcld recovery database directory
+# nfs_v3_services: null              # (boolean) false stops and masks rpcbind, statd and mountd's listeners
+# nfs_delegations: null              # (boolean) false disables file leases host-wide so nfsd grants no delegations
+# nfs_required_mounts: []            # (list) Paths that must be mountpoints for the server units to start
+# nfs_after_units: []                # (list) Units the server units are ordered after
+
+## Role: storage/mounts
+# mounts: []                         # (list) Remote shares {src, path, fstype (nfs|nfs4|cifs), options, credentials, state}
+# mounts_default_options: {}         # (dict) fstype -> options for entries without their own
+# mounts_credentials_dir: /etc/mount-credentials # (path) Where credentials files of cifs entries are kept
 
 ## Role: storage/samba
-samba_enabled: false                 # (boolean) Enable the SMB file server
-# samba_global: {}                   # (dict) [global] options; undeclared settings stay at Samba's defaults
-# samba_share_defaults: {}           # (dict) Options every share gets first (masks, vfs objects)
-# samba_shares: []                   # (list) {name, path, options, recycle, owner, group}
-# samba_required_mounts: []          # (list) Mountpoints smbd waits for
-# samba_users: []                    # (list) {name, password} existing system users
-# samba_local_sid: ""                # (string) Local machine SID (from secrets)
-# samba_mdns_enabled: false          # (boolean) mDNS advertisement via avahi
-# samba_wsdd_enabled: false          # (boolean) Windows discovery via wsdd2
+# samba_shares: []                   # (list) {name, path, presets, options, owner, group}; declaring one makes the host a server
+# samba_share_defaults: {}           # (dict) Options every share gets first
+# samba_share_presets: {}            # (dict) name -> options a share asks for with presets
+# samba_global: {}                   # (dict) [global] options, written as declared
+# samba_users: []                    # (list) {name, password, state} existing system users
+# samba_local_sid: null              # (string) Local machine SID (from secrets)
+# samba_netbios: null                # (boolean) false stops and masks nmbd
+# samba_mdns: null                   # (boolean) true runs avahi-daemon, false stops it
+# samba_wsdd: null                   # (boolean) true runs wsdd2, false stops it
+# samba_required_mounts: []          # (list) Paths that must be mountpoints for smbd to start
+# samba_after_units: []              # (list) Units smbd is ordered after
 
 ## Role: applications/pbs (Debian guests; brings the Proxmox kernel with ZFS)
 # pbs_enabled: false                 # (boolean) Install and configure Proxmox Backup Server
