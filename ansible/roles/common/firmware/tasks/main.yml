@@ -95,17 +95,10 @@
       changed_when: false
       check_mode: false
 
-    # Check mode cannot install or probe, so an unbound device there is
-    # expected on a fresh host; report it instead of failing.
-    - name: Firmware | Report requested-class devices without a driver (check mode)
-      when:
-        - ansible_check_mode
-        - __firmware_unbound_classes.stdout_lines | length > 0
-      ansible.builtin.debug:
-        msg: "WARNING: no driver bound yet: {{ __firmware_unbound_classes.stdout_lines | join(', ') }}"
-
+    # A dry run cannot install or probe, so an unbound device there is
+    # expected on a fresh host: the failure is shown and ignored.
     - name: Firmware | Assert every requested-class device has a driver bound
-      when: not ansible_check_mode
+      ignore_errors: "{{ ansible_check_mode }}"
       ansible.builtin.assert:
         that: __firmware_unbound_classes.stdout_lines | length == 0
         fail_msg: >-

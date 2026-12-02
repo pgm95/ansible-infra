@@ -46,6 +46,7 @@
 - name: ZFS | Report share properties that would be forced off (check mode)
   vars:
     __zfs_share: "{{ item.split('\t') }}"
+  changed_when: true
   ansible.builtin.debug:
     msg: "{{ __zfs_share[0] }} {{ __zfs_share[1] }} would change: {{ __zfs_share[2] }} -> off"
   loop: "{{ __zfs_shares.results | rejectattr('skipped', 'defined') | map(attribute='stdout_lines') | flatten }}"

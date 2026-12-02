@@ -200,9 +200,14 @@
       when: ansible_check_mode
       register: __dotfiles_source
 
-    - name: Dotfiles | Report hosts with nothing to compare
-      ansible.builtin.debug:
-        msg: "WARNING: no dotfiles source in {{ dotfiles_staging_dir }}; drift cannot be checked until the next deploy"
+    - name: Dotfiles | Note a host with nothing to compare
+      ansible.builtin.set_stats:
+        data:
+          notices:
+            - >-
+              dotfiles: no source in {{ dotfiles_staging_dir }}; drift cannot be checked until the next
+              deploy
+        per_host: true
       when:
         - ansible_check_mode
         - not __dotfiles_source.stat.exists
@@ -238,14 +243,16 @@
 
     - name: Dotfiles | Show drifted root files
       ansible.builtin.debug:
-        msg: "WARNING: dotfiles drift: {{ (__dotfiles_drift_root.stdout | from_json).files | join(', ') }}"
+        msg: "Dotfiles drift: {{ (__dotfiles_drift_root.stdout | from_json).files | join(', ') }}"
+      changed_when: true
       when:
         - ansible_check_mode
         - __dotfiles_drift_root.rc | default(0) == 1
 
     - name: Dotfiles | Show drifted user files
       ansible.builtin.debug:
-        msg: "WARNING: dotfiles drift for {{ item.item.name }}: {{ (item.stdout | from_json).files | join(', ') }}"
+        msg: "Dotfiles drift for {{ item.item.name }}: {{ (item.stdout | from_json).files | join(', ') }}"
+      changed_when: true
       loop: "{{ __dotfiles_drift_users.results | default([]) }}"
       loop_control:
         label: "{{ item.item.name }}"

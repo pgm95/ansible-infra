@@ -49,7 +49,11 @@
     mode: "0644"
   listen: PVE | Mark reboot required
 
-- name: PVE | Warn that a reboot is required
-  ansible.builtin.debug:
-    msg: "WARNING: {{ inventory_hostname }} boot configuration changed; reboot to apply"
+- name: PVE | Note that a reboot is required
+  ansible.builtin.set_stats:
+    data:
+      notices:
+        - >-
+          proxmox: the boot configuration changed; reboot to apply
+    per_host: true
   listen: PVE | Mark reboot required

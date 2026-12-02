@@ -52,6 +52,7 @@
         - ansible_check_mode
         - item.stdout != item.item.value
         - item.item.name == 'zfs_arc_max' or zfs_arc_min_gib | int > 0
+      changed_when: true
       ansible.builtin.debug:
         msg: "{{ item.item.name }} would change live: {{ item.stdout }} -> {{ item.item.value }}"
       loop: "{{ __zfs_arc_running.results }}"

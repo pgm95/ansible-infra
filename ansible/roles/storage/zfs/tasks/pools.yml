@@ -75,6 +75,7 @@
 
     - name: ZFS | Report pending imports (check mode)
       when: ansible_check_mode
+      changed_when: true
       ansible.builtin.debug:
         msg: "Pool {{ item.item }} would be imported{{ ' read-only' if zfs_import_readonly else '' }}"
       loop: "{{ __zfs_importable.results }}"

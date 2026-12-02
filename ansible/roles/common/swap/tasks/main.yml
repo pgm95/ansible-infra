@@ -95,6 +95,7 @@
 - name: Swap | Name pending activations
   ansible.builtin.debug:
     msg: "Would activate swap on {{ item }}"
+  changed_when: true
   loop: "{{ swap_devices }}"
   when:
     - ansible_check_mode

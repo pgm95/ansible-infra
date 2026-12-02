@@ -44,12 +44,13 @@
       ssh_client_alive_count_max: {{ ssh_client_alive_count_max }}.
     success_msg: "Keepalive settings validated"
 
-- name: Warn if password authentication enabled
-  ansible.builtin.debug:
-    msg: |
-      WARNING: Password authentication is enabled (ssh_password_authentication: true)
-      This is less secure than key-based authentication.
-      Consider: ssh_password_authentication: false
+- name: SSH | Note that password authentication is enabled
+  ansible.builtin.set_stats:
+    data:
+      notices:
+        - >-
+          ssh: password authentication is enabled
+    per_host: true
   when: ssh_password_authentication | bool
 
 # ============================================================================
@@ -145,6 +146,7 @@
 - name: SSH | Report root keys to add (check mode)
   ansible.builtin.debug:
     msg: "{{ __ssh_root_keys_missing.stdout_lines | length }} root key(s) would be appended to the linked authorized_keys"
+  changed_when: true
   when:
     - ansible_check_mode
     - ssh_root_keys_follow | bool
@@ -366,24 +368,16 @@
       changed_when: false
       check_mode: false
 
-    - name: SSH | Report a deferred sshd binding
-      ansible.builtin.debug:
-        msg: >-
-          WARNING: sshd on {{ inventory_hostname }} listens on {{ __ssh_listen_have | join(', ') }},
-          not only on the declared {{ __ssh_listen_want | join(', ') }}. This run defers
-          the binding; a run of the ssh role over the tunnel applies it.
+    - name: SSH | Note a deferred sshd binding
+      ansible.builtin.set_stats:
+        data:
+          notices:
+            - >-
+              ssh: sshd listens on {{ __ssh_listen_have | join(', ') }}, not only on the declared {{
+              __ssh_listen_want | join(', ') }}; this run defers the binding, and a run of the ssh role over
+              the tunnel applies it
+        per_host: true
       when: ssh_listen_defer | bool
-
-    - name: SSH | Report sshd listeners that differ from the declaration (check mode)
-      ansible.builtin.debug:
-        msg: >-
-          WARNING: sshd on {{ inventory_hostname }} listens on {{ __ssh_listen_have | join(', ') }},
-          declared is {{ __ssh_listen_want | join(', ') }}; a real run stops here unless the
-          ssh role applies the binding first
-      when:
-        - ansible_check_mode
-        - not ssh_listen_defer | bool
-        - __ssh_listen_extra | length > 0 or __ssh_listen_missing | length > 0
 
     - name: SSH | Assert sshd listens on the declared addresses and nowhere else
       ansible.builtin.assert:
@@ -399,8 +393,8 @@
         success_msg: "sshd bound to {{ __ssh_listen_have | join(', ') }}"
         quiet: true
       when:
-        - not ansible_check_mode
         - not ssh_listen_defer | bool
+      ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Display SSH configuration summary
   ansible.builtin.debug:

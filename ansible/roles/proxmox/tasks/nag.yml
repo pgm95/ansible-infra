@@ -46,6 +46,7 @@
     - name: PVE | Report the UI package reinstall (check mode)
       ansible.builtin.debug:
         msg: "{{ _pve_nag_ui_packages | join(', ') }} would be reinstalled and re-patched by the updated script"
+      changed_when: true
       when:
         - ansible_check_mode
         - __pve_nag_script is changed

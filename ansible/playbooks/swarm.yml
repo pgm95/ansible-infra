@@ -124,11 +124,13 @@
             - {{ node.Hostname }}: {{ node.Availability }} ({{ node.Status }}){% if node.ManagerStatus %} [{{ node.ManagerStatus }}]{% endif %}
 
           {% endfor %}
-    - name: Warn on non-Ready nodes
-      ansible.builtin.debug:
-        msg: |
-          WARNING: one or more nodes are not Ready. Common causes:
-          manager-worker network partition, Tailscale key/ACL issue, MTU mismatch.
+    - name: Note nodes that are not Ready
+      ansible.builtin.set_stats:
+        data:
+          notices:
+            - >-
+              swarm: one or more nodes are not Ready
+        per_host: true
       when: _cluster_info.nodes | rejectattr('Status', 'equalto', 'ready') | list | length > 0
 
 # PLAY 4: Reset (destructive, requires --tags reset).

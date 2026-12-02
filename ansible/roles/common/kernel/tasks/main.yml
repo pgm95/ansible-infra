@@ -41,8 +41,9 @@
 - name: Kernel | Report the pending kernel switch (check mode)
   ansible.builtin.debug:
     msg: >-
-      WARNING: {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }};
+      {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }};
       {{ kernel_package }} would be installed and booted
+  changed_when: true
   when:
     - ansible_check_mode
     - __kernel_install is changed
@@ -88,11 +89,14 @@
     quiet: true
   when: not ansible_check_mode
 
-- name: Kernel | Report a newer build waiting for a reboot
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: {{ inventory_hostname }} runs {{ ansible_facts['kernel'] }};
-      {{ __kernel_target }} is installed and takes effect at the next reboot
+- name: Kernel | Note a newer build waiting for a reboot
+  ansible.builtin.set_stats:
+    data:
+      notices:
+        - >-
+          kernel: runs {{ ansible_facts['kernel'] }}; {{ __kernel_target }} is installed and takes effect at
+          the next reboot
+    per_host: true
   when:
     - not ansible_check_mode
     - __kernel_flavour_running == __kernel_flavour_target

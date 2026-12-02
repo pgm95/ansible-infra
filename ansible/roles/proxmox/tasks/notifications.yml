@@ -146,6 +146,7 @@
       Notification {{ item.kind }} {{ item.name }} would be
       {{ 'updated' if item.exists else 'created' }}:
       {{ item.args | select('match', '^--') | unique | join(' ') }}
+  changed_when: true
   loop: >-
     {{ (_pve_target_changes | map('combine', {'kind': 'target'}) | list)
        + (_pve_matcher_changes | map('combine', {'kind': 'matcher'}) | list) }}

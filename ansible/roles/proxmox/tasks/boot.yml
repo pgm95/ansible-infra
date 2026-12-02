@@ -168,11 +168,14 @@
         __pve_cmdline_missing: >-
           {{ pve_kernel_cmdline | difference((__pve_cmdline_running.content | b64decode).split()) }}
 
-    - name: PVE | Report a kernel command line that applies at the next reboot
-      ansible.builtin.debug:
-        msg: >-
-          WARNING: the running kernel lacks {{ __pve_cmdline_missing | join(' ') }};
-          the command line applies at the next reboot
+    - name: PVE | Note a kernel command line that applies at the next reboot
+      ansible.builtin.set_stats:
+        data:
+          notices:
+            - >-
+              proxmox: the running kernel lacks {{ __pve_cmdline_missing | join(' ') }}; the command line
+              applies at the next reboot
+        per_host: true
       when:
         - __pve_cmdline_missing | length > 0
         - ansible_check_mode or __pve_boot_reboot_required.stat.exists

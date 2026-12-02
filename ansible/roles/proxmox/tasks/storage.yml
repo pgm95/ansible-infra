@@ -42,6 +42,7 @@
 - name: PVE | Report storage passwords to update (check mode)
   ansible.builtin.debug:
     msg: "The password of storage {{ item }} differs from the declared one and would be updated"
+  changed_when: true
   loop: "{{ __pve_storage_pw_drift | default([]) }}"
   when:
     - ansible_check_mode
@@ -108,6 +109,7 @@
 - name: PVE | Report storages to recreate (check mode)
   ansible.builtin.debug:
     msg: "Storage {{ item }} would be removed and created again (a fixed parameter changed)"
+  changed_when: true
   loop: "{{ __pve_storage_recreate | default([]) }}"
   when: ansible_check_mode
 

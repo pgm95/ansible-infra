@@ -215,7 +215,7 @@
     # Catches the "stale env override" mistake (env var still holds a token from
     # a prior cluster after a reset+redeploy). The join itself would surface a
     # clear "token invalid" error, but warning early saves a diagnostic round.
-    - name: Swarm | Warn on stale token override
+    - name: Swarm | Note a stale token override
       vars:
         _env_token: >-
           {{ docker_swarm_manager_token if docker_swarm_role == 'manager'
@@ -224,12 +224,13 @@
           {{ hostvars['localhost'].swarm_manager_token | default('')
              if docker_swarm_role == 'manager'
              else hostvars['localhost'].swarm_worker_token | default('') }}
-      ansible.builtin.debug:
-        msg: >-
-          WARNING: env-set docker_swarm_{{ docker_swarm_role }}_token differs
-          from the token discovered via the init manager. Using the env value.
-          If the join fails with "token invalid" or "Permission denied", unset
-          the env override to fall back to the discovered token.
+      ansible.builtin.set_stats:
+        data:
+          notices:
+            - >-
+              docker: the env-set swarm {{ docker_swarm_role }} token differs from the one discovered
+              via the init manager and is used; unset it if the join fails with an invalid token
+        per_host: true
       when:
         - _env_token | length > 0
         - _cached_token | length > 0
@@ -297,12 +298,15 @@
 # Runs for every host that reaches this point (init / tokens / join / noop).
 # Each task gates itself on its own preconditions.
 
-- name: Swarm | Warn if public IP without VXLAN restriction
-  ansible.builtin.debug:
-    msg: |
-      WARNING: This node appears to have a public IP ({{ ansible_facts.default_ipv4.address }})
-      but docker_swarm_vxlan_interface is not set. Port {{ docker_swarm_data_path_port }}/UDP
-      (VXLAN overlay) will be accessible from the internet.
+- name: Swarm | Note a public address without VXLAN restriction
+  ansible.builtin.set_stats:
+    data:
+      notices:
+        - >-
+          docker: public address {{ ansible_facts.default_ipv4.address }} without
+          docker_swarm_vxlan_interface; port {{ docker_swarm_data_path_port }}/UDP of the overlay is
+          reachable from the internet
+    per_host: true
 
       Set docker_swarm_vxlan_interface (e.g., 'tailscale0') in host_vars to
       restrict VXLAN traffic to a specific interface.

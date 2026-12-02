@@ -107,12 +107,14 @@
 
 ### Warnings: real conditions worth surfacing, but not this role's to enforce
 
-- name: WireGuard | Warn on peers carrying a default route
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: peer '{{ item.name | default('unnamed') }}' lists 0.0.0.0/0 in
-      allowed_ips. This host terminates connections and must not take a default
-      route through the tunnel.
+- name: WireGuard | Note peers carrying a default route
+  ansible.builtin.set_stats:
+    data:
+      notices:
+        - >-
+          wireguard: peer '{{ item.name | default('unnamed') }}' lists 0.0.0.0/0 in allowed_ips; this host
+          must not take a default route through the tunnel
+    per_host: true
   loop: "{{ wg_peers }}"
   loop_control:
     label: "{{ item.name | default('unnamed') }}"
@@ -128,9 +130,12 @@
 # wg-quick never enables forwarding, so a 1 here was set by something else,
 # typically Docker. Reported rather than corrected: this host should terminate
 # connections, not route, but owning that policy belongs to the firewall role.
-- name: WireGuard | Warn when IP forwarding is enabled
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: net.ipv4.ip_forward is 1 on this host. This relay should not
-      route. Something else enabled it, commonly Docker.
+- name: WireGuard | Note that IP forwarding is enabled
+  ansible.builtin.set_stats:
+    data:
+      notices:
+        - >-
+          wireguard: net.ipv4.ip_forward is 1; this relay should not route, and something else enabled it,
+          commonly Docker
+    per_host: true
   when: __wg_ip_forward.stdout | default('0') | trim == '1'

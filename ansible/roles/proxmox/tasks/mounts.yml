@@ -56,18 +56,6 @@
   failed_when: false
   check_mode: false
 
-- name: PVE | Report guarded paths that are not mounted (check mode)
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: {{ item.item }} is not a mountpoint; a real run creates and
-      mounts the dataset first and fails if it is still missing here
-  loop: "{{ __pve_mount_guards.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-  when:
-    - ansible_check_mode
-    - item.rc != 0
-
 - name: PVE | Assert guarded paths are live mountpoints
   ansible.builtin.assert:
     that: item.rc == 0
@@ -79,4 +67,4 @@
   loop: "{{ __pve_mount_guards.results }}"
   loop_control:
     label: "{{ item.item }}"
-  when: not ansible_check_mode
+  ignore_errors: "{{ ansible_check_mode }}"
