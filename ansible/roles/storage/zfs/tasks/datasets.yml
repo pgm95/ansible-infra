@@ -1,64 +1,48 @@
 ---
-# Datasets are declared data: created when absent, properties enforced on
-# every run. Creation-only properties (casesensitivity, normalization,
-# utf8only) are compared and warned about, never silently ignored. Root
-# ownership is applied to the mountpoint only, never recursively.
-
+# Datasets are declared objects: created when absent, their listed properties
+# brought back when they differ. A property that can only be set at creation
+# and differs fails the run, because the declaration can never be met.
 - name: ZFS | Manage datasets
   community.general.zfs:
     name: "{{ item.name }}"
     state: present
-    extra_zfs_properties: "{{ item.properties | default({}) }}"
-    create_only_mismatch: warn
+    extra_zfs_properties: "{{ item.properties | default({}) | dict2items | rejectattr('value', 'none') | items2dict }}"
   loop: "{{ zfs_datasets }}"
   loop_control:
     label: "{{ item.name }}"
   when: item.name.split('/')[0] in _zfs_pool_health
 
-# Sharing is owned by the nfs and samba roles through their own config files.
-# A share property left in the pool (it travels with the data across rebuilds
-# and hosts) would make zfs-share try to export at every boot with whatever
-# string it holds, valid or not.
-- name: ZFS | Read dataset share properties
+# A share property travels with the data across rebuilds and hosts, and
+# zfs-share would export with whatever it holds at every boot. Where other
+# roles own sharing, it is switched off on every filesystem of the pool, the
+# ones nobody declared included.
+- name: ZFS | Read the share properties of pools that must not share
   ansible.builtin.command:
-    cmd: "zfs get -H -t filesystem -r -o name,property,value sharenfs,sharesmb {{ item }}"
-  loop: "{{ zfs_import_pools }}"
+    argv: ["zfs", "get", "-H", "-t", "filesystem", "-r", "-o", "name,property,value", "sharenfs,sharesmb", "{{ item.name }}"]
+  loop: "{{ _zfs_pools_present | selectattr('sharing', 'defined') | rejectattr('sharing', 'none') | rejectattr('sharing') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
   register: __zfs_shares
   changed_when: false
   check_mode: false
-  when:
-    - zfs_shares_off
-    - item in _zfs_pool_health
+  when: item.name in _zfs_pool_health
 
-- name: ZFS | Force share properties off
+# Only where a property is not off already, so a pool that never shared is
+# left without a single local property.
+- name: ZFS | Switch the share properties off
   vars:
     __zfs_share: "{{ item.split('\t') }}"
-  ansible.builtin.command:
-    cmd: "zfs set {{ __zfs_share[1] }}=off {{ __zfs_share[0] }}"
-  loop: "{{ __zfs_shares.results | rejectattr('skipped', 'defined') | map(attribute='stdout_lines') | flatten }}"
+  community.general.zfs:
+    name: "{{ __zfs_share[0] }}"
+    state: present
+    extra_zfs_properties: "{{ {__zfs_share[1]: 'off'} }}"
+  loop: "{{ __zfs_shares.results | rejectattr('skipped', 'defined') | map(attribute='stdout_lines') | flatten | reject('search', '\toff$') | list }}"
   loop_control:
     label: "{{ item | replace('\t', ' ') }}"
-  changed_when: true
-  when:
-    - not ansible_check_mode
-    - __zfs_share[2] != 'off'
-
-- name: ZFS | Report share properties that would be forced off (check mode)
-  vars:
-    __zfs_share: "{{ item.split('\t') }}"
-  changed_when: true
-  ansible.builtin.debug:
-    msg: "{{ __zfs_share[0] }} {{ __zfs_share[1] }} would change: {{ __zfs_share[2] }} -> off"
-  loop: "{{ __zfs_shares.results | rejectattr('skipped', 'defined') | map(attribute='stdout_lines') | flatten }}"
-  loop_control:
-    label: "{{ item | replace('\t', ' ') }}"
-  when:
-    - ansible_check_mode
-    - __zfs_share[2] != 'off'
 
 - name: ZFS | Read dataset mountpoints
   ansible.builtin.command:
-    cmd: "zfs get -H -o value mountpoint {{ item.name }}"
+    argv: ["zfs", "get", "-H", "-o", "value", "mountpoint", "{{ item.name }}"]
   loop: "{{ zfs_datasets | selectattr('owner', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
@@ -67,6 +51,7 @@
   failed_when: false
   check_mode: false
 
+# The mountpoint only, never recursively.
 - name: ZFS | Apply ownership and mode to dataset roots
   ansible.builtin.file:
     path: "{{ item.stdout }}"

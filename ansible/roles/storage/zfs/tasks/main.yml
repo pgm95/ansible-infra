@@ -1,114 +1,71 @@
 ---
-# ============================================================================
-# ZFS Role
-# ============================================================================
-# One owner for ZFS configuration on hypervisors and guests alike. Pools are
-# adopted, never created: the import unit and the import below only touch a
-# pool that already exists on the declared devices.
+- name: ZFS | Validate the host id
+  ansible.builtin.assert:
+    that: zfs_hostid is none or zfs_hostid is match('^[0-9a-f]{8}$')
+    fail_msg: >-
+      zfs_hostid must be 8 lowercase hex digits (got: '{{ zfs_hostid }}').
+    quiet: true
 
-# ============================================================================
-# Pre-Configuration Validation
-# ============================================================================
-# Every phase needs the module state. The preamble is tagged always so that
-# skipping a phase cannot drop it, and gated on the tags the run was started
-# with so that an unrelated invocation does not drag it in.
+- name: ZFS | Validate the pool entries
+  ansible.builtin.assert:
+    that: zfs_pools | map(attribute='name') | unique | length == zfs_pools | length
+    fail_msg: >-
+      Two entries of zfs_pools carry the same name (got:
+      {{ zfs_pools | map(attribute='name') | list }}).
+    quiet: true
 
-- name: ZFS | Validate configuration
-  tags: [always]
-  when:
-    - ansible_run_tags | select('match', '^(all|tagged|zfs(_.+)?)$') | list | length > 0
-    - "'zfs' not in ansible_skip_tags"
-  block:
-    - name: ZFS | Validate configuration values
-      ansible.builtin.assert:
-        that:
-          - zfs_hostid | length == 0 or zfs_hostid is match('^[0-9a-f]{8}$')
-          - zfs_arc_max_gib | int >= 0
-          - zfs_arc_min_gib | int >= 0
-          - zfs_arc_min_gib | int == 0 or zfs_arc_max_gib | int == 0 or zfs_arc_min_gib | int <= zfs_arc_max_gib | int
-          - zfs_datasets | rejectattr('name', 'defined') | list | length == 0
-          - zfs_datasets | map(attribute='name') | map('split', '/') | map('first') | difference(zfs_import_pools) | length == 0
-          - zfs_trim_pools | difference(zfs_import_pools) | length == 0
-          - zfs_scrub_pools | difference(zfs_import_pools) | length == 0
-          - zfs_zed_settings.keys() | reject('match', '^ZED_[A-Z0-9_]+$') | list | length == 0
-          - zfs_pool_compatibility.keys() | list | difference(zfs_import_pools) | length == 0
-        fail_msg: >-
-          Invalid zfs configuration. zfs_hostid must be 8 hex digits (got:
-          '{{ zfs_hostid }}'), ARC values must be non-negative with min <= max
-          (got: {{ zfs_arc_min_gib }}/{{ zfs_arc_max_gib }}), every dataset
-          needs a name, every dataset, scrub pool, trim pool and compatibility
-          key must belong to a pool in zfs_import_pools (got:
-          {{ zfs_import_pools }}), and zfs_zed_settings keys are ZED_* names
-          (got: {{ zfs_zed_settings.keys() | list }}).
-        success_msg: "Validated: zfs configuration"
-        quiet: true
+- name: ZFS | Resolve what is declared
+  ansible.builtin.set_fact:
+    _zfs_pools_present: >-
+      {{ zfs_pools | rejectattr('state', 'defined') | list
+         + zfs_pools | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
+    _zfs_pools_absent: "{{ zfs_pools | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
+    _zfs_parameters: "{{ zfs_module_parameters | dict2items | rejectattr('value', 'none') | list }}"
 
-    # The module is loaded at boot once the userland is installed. In the run
-    # that installs the userland on an already running kernel, nothing has
-    # loaded it yet.
-    - name: ZFS | Load the ZFS module where ZFS is configured
-      community.general.modprobe:
-        name: zfs
-        state: present
-      when: zfs_arc_max_gib | int > 0 or zfs_import_pools | length > 0
-      failed_when: false
+- name: ZFS | Validate that every dataset belongs to a declared pool
+  ansible.builtin.assert:
+    that: >-
+      zfs_datasets | map(attribute='name') | map('split', '/') | map('first')
+      | difference(_zfs_pools_present | map(attribute='name')) | length == 0
+    fail_msg: >-
+      Every dataset must sit in a pool that zfs_pools declares and keeps
+      (datasets: {{ zfs_datasets | map(attribute='name') | list }}, pools:
+      {{ _zfs_pools_present | map(attribute='name') | list }}).
+    quiet: true
 
-    - name: ZFS | Check for the ZFS module
-      ansible.builtin.stat:
-        path: /sys/module/zfs/parameters/zfs_arc_max
-      register: __zfs_module
-
-    - name: ZFS | Validate ZFS is present where ZFS is configured
-      when: zfs_arc_max_gib | int > 0 or zfs_import_pools | length > 0
-      ansible.builtin.assert:
-        that: __zfs_module.stat.exists
-        fail_msg: >-
-          zfs_arc_max_gib or zfs_import_pools is set but the zfs module is not
-          loaded on this host (got: arc {{ zfs_arc_max_gib }} GiB, pools
-          {{ zfs_import_pools }}). This role installs nothing: ZFS comes with
-          the PVE installer or the Proxmox kernel the pbs role brings. Clear
-          both for a host without ZFS.
-        success_msg: "Validated: zfs module loaded"
-        quiet: true
-      # A dry run of a fresh host has no module yet; the rest of the role is
-      # then skipped and the difference is shown.
-      ignore_errors: "{{ ansible_check_mode }}"
-
-    - name: ZFS | Record whether ZFS is managed here
-      ansible.builtin.set_fact:
-        _zfs_managed: "{{ __zfs_module.stat.exists and (zfs_arc_max_gib | int > 0 or zfs_import_pools | length > 0) }}"
-
-    - name: ZFS | Skip when nothing is declared
-      when: not _zfs_managed
-      ansible.builtin.debug:
-        msg: "No ZFS pools or ARC ceiling declared, leaving ZFS unmanaged"
-        verbosity: 1
-
-# ============================================================================
-# Phases
-# ============================================================================
+# Both end up in shell context: a parameter name in a path under /sys, a
+# setting name as a variable of a sourced file.
+- name: ZFS | Validate the names of module parameters and ZED settings
+  ansible.builtin.assert:
+    that:
+      - zfs_module_parameters.keys() | reject('match', '^[a-z0-9_]+$') | list | length == 0
+      - zfs_zed_settings.keys() | reject('match', '^ZED_[A-Z0-9_]+$') | list | length == 0
+    fail_msg: >-
+      A module parameter is lowercase letters, digits and underscores (got:
+      {{ zfs_module_parameters.keys() | list }}), and a ZED setting is a
+      ZED_* name (got: {{ zfs_zed_settings.keys() | list }}).
+    quiet: true
 
 - name: ZFS | Host identity
   ansible.builtin.import_tasks: hostid.yml
-  when: zfs_hostid | length > 0
-  tags: [zfs_import]
+  when: zfs_hostid is not none
 
-- name: ZFS | ARC
-  ansible.builtin.import_tasks: arc.yml
-  when: _zfs_managed
-  tags: [zfs_arc]
+- name: ZFS | Kernel module
+  ansible.builtin.import_tasks: module.yml
+  when: _zfs_parameters | length > 0 or zfs_pools | length > 0
 
 - name: ZFS | Pools
   ansible.builtin.import_tasks: pools.yml
-  when: zfs_import_pools | length > 0
-  tags: [zfs_import]
+  when:
+    - zfs_pools | length > 0
+    - _zfs_present | default(false)
 
 - name: ZFS | Datasets
   ansible.builtin.import_tasks: datasets.yml
-  when: zfs_import_pools | length > 0
-  tags: [zfs_datasets]
+  when:
+    - zfs_pools | length > 0
+    - _zfs_present | default(false)
 
-- name: ZFS | Maintenance
-  ansible.builtin.import_tasks: maintenance.yml
-  when: _zfs_managed
-  tags: [zfs_maintenance]
+- name: ZFS | Event daemon
+  ansible.builtin.import_tasks: zed.yml
+  when: zfs_zed is not none or zfs_zed_settings | length > 0

@@ -1,0 +1,45 @@
+---
+# zed.rc is sourced as shell, so the shell checks a new file before it replaces
+# the old one. No backup copy: ZED treats this directory as its own.
+- name: ZFS | Deploy the ZED configuration
+  ansible.builtin.template:
+    src: zfs_zed.rc.j2
+    dest: /etc/zfs/zed.d/zed.rc
+    owner: root
+    group: root
+    mode: "0600"
+    validate: sh -n %s
+  notify: ZFS | Restart zed
+  when: zfs_zed_settings | length > 0
+
+- name: ZFS | Apply the new ZED configuration now
+  ansible.builtin.meta: flush_handlers
+
+- name: ZFS | Set the state of ZED
+  ansible.builtin.systemd_service:
+    name: zfs-zed.service
+    enabled: "{{ zfs_zed | bool }}"
+    state: "{{ zfs_zed | bool | ternary('started', 'stopped') }}"
+  when: zfs_zed is not none
+
+# Read-only, so a dry run compares too. There a difference is what the run
+# would change, and is reported without stopping the play.
+- name: ZFS | Read the state of ZED
+  ansible.builtin.command:
+    argv: ["systemctl", "is-active", "zfs-zed.service"]
+  register: __zfs_zed_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: zfs_zed is not none
+
+- name: ZFS | Assert ZED is in its declared state
+  ansible.builtin.assert:
+    that: (__zfs_zed_active.stdout == 'active') == (zfs_zed | bool)
+    fail_msg: >-
+      zfs-zed is {{ __zfs_zed_active.stdout }}, declared
+      {{ zfs_zed | bool | ternary('running', 'stopped') }}. Check journalctl -u
+      zfs-zed; a zed.rc the daemon rejects stops it at start.
+    quiet: true
+  when: zfs_zed is not none
+  ignore_errors: "{{ ansible_check_mode }}"

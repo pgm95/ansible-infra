@@ -1,8 +1,8 @@
 ---
 # Boot import goes through the packaged zfs-import@<pool> unit (by-id, no
-# cachefile), the same path the PVE installer uses. The first import after a
-# rebuild happens here, without -f: a pool last accessed by another hostid is
-# reported, not taken over.
+# cachefile), the path the Proxmox installer uses too. The first import after
+# a rebuild happens here, without force: a pool last accessed by another host
+# id is reported, not taken over.
 
 - name: ZFS | Read imported pools
   ansible.builtin.command:
@@ -15,29 +15,18 @@
   ansible.builtin.set_fact:
     _zfs_pool_health: "{{ dict(__zfs_pools.stdout_lines | map('split')) }}"
 
-- name: ZFS | Enable the boot import unit for each declared pool
+- name: ZFS | Set the boot import unit of each declared pool
   ansible.builtin.systemd_service:
-    name: "zfs-import@{{ item }}.service"
-    enabled: true
-  loop: "{{ zfs_import_pools }}"
-
-- name: ZFS | Find enabled boot import units
-  ansible.builtin.find:
-    paths: /etc/systemd/system/zfs-import.target.wants
-    patterns: "zfs-import@*.service"
-    file_type: any
-  register: __zfs_import_units
-
-- name: ZFS | Disable boot import units for pools no longer declared
-  vars:
-    __zfs_wanted_units: "{{ zfs_import_pools | map('regex_replace', '^(.*)$', 'zfs-import@\\1.service') | list }}"
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    enabled: false
-  loop: "{{ __zfs_import_units.files | map(attribute='path') | map('basename') | reject('in', __zfs_wanted_units) | list }}"
+    name: "zfs-import@{{ item.name }}.service"
+    enabled: "{{ item.state | default('present') == 'present' }}"
+  loop: "{{ zfs_pools }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 - name: ZFS | Import missing pools
-  when: zfs_import_pools | difference(_zfs_pool_health.keys() | list) | length > 0
+  vars:
+    __zfs_missing: "{{ _zfs_pools_present | map(attribute='name') | difference(_zfs_pool_health.keys() | list) }}"
+  when: __zfs_missing | length > 0
   block:
     # Read-only discovery; one record per importable pool, blank-line separated.
     - name: ZFS | Discover importable pools
@@ -46,7 +35,7 @@
           set -o pipefail
           zpool import -d /dev/disk/by-id 2>/dev/null | awk -v pool="{{ item }}" 'BEGIN { RS="" } $0 ~ ("pool: " pool "\n") { print }'
         executable: /bin/bash
-      loop: "{{ zfs_import_pools | difference(_zfs_pool_health.keys() | list) }}"
+      loop: "{{ __zfs_missing }}"
       register: __zfs_importable
       changed_when: false
       failed_when: false
@@ -64,89 +53,144 @@
               else (item.stdout | regex_search('hostid: [0-9a-f]+') | default('last accessed by another hostid', true))
                    if 'last accessed by another system' in item.stdout
               else (item.stdout | regex_search('state: [A-Z]+')) }}).
-          A hostid mismatch means the pool was not exported by its last owner;
+          A host id mismatch means the pool was not exported by its last owner;
           export it there, or confirm it is dead and import it by hand with -f.
           This role never forces an import.
-        success_msg: "Pool {{ item.item }} importable"
         quiet: true
       loop: "{{ __zfs_importable.results }}"
       loop_control:
         label: "{{ item.item }}"
 
     - name: ZFS | Report pending imports (check mode)
-      when: ansible_check_mode
-      changed_when: true
       ansible.builtin.debug:
-        msg: "Pool {{ item.item }} would be imported{{ ' read-only' if zfs_import_readonly else '' }}"
+        msg: "Pool {{ item.item }} would be imported{{ ' read-only' if zfs_import_readonly | bool else '' }}"
+      changed_when: true
       loop: "{{ __zfs_importable.results }}"
       loop_control:
         label: "{{ item.item }}"
+      when: ansible_check_mode
 
-    - name: ZFS | Import missing pools
-      when: not ansible_check_mode
+    - name: ZFS | Import the pools
       ansible.builtin.command:
         argv: >-
           {{ ['zpool', 'import', '-N', '-d', '/dev/disk/by-id', '-o', 'cachefile=none']
-             + (['-o', 'readonly=on'] if zfs_import_readonly else []) + [item.item] }}
+             + (['-o', 'readonly=on'] if zfs_import_readonly | bool else []) + [item.item] }}
       loop: "{{ __zfs_importable.results }}"
       loop_control:
         label: "{{ item.item }}"
       changed_when: true
+      when: not ansible_check_mode
 
     - name: ZFS | Mount the datasets of the imported pools
-      when: not ansible_check_mode
       ansible.builtin.command:
         cmd: zfs mount -a
       changed_when: true
-
-    - name: ZFS | Re-read imported pools
       when: not ansible_check_mode
+
+    - name: ZFS | Read imported pools again
       ansible.builtin.command:
         cmd: zpool list -H -o name,health
       register: __zfs_pools_after
       changed_when: false
-
-    - name: ZFS | Record pool health after import
       when: not ansible_check_mode
+
+    - name: ZFS | Record pool health after the import
       ansible.builtin.set_fact:
         _zfs_pool_health: "{{ dict(__zfs_pools_after.stdout_lines | map('split')) }}"
+      when: not ansible_check_mode
 
+# In a dry run a pool that would be imported is not there yet; the difference
+# is shown and the play goes on.
 - name: ZFS | Assert every declared pool is imported and ONLINE
   ansible.builtin.assert:
-    that: _zfs_pool_health[item] | default('absent') == 'ONLINE'
+    that: _zfs_pool_health[item.name] | default('absent') == 'ONLINE'
     fail_msg: >-
-      Pool {{ item }} is not imported or not ONLINE (got:
-      {{ __zfs_pools.stdout_lines | join(', ') | default('no pools', true) }}).
-      Check zpool status before serving data from it.
-    success_msg: "Pool {{ item }} ONLINE"
+      Pool {{ item.name }} is {{ _zfs_pool_health[item.name] | default('not imported') }},
+      not ONLINE. Check zpool status before serving data from it.
     quiet: true
-  loop: "{{ zfs_import_pools }}"
-  when: not ansible_check_mode or item in _zfs_pool_health
+  loop: "{{ _zfs_pools_present }}"
+  loop_control:
+    label: "{{ item.name }}"
+  ignore_errors: "{{ ansible_check_mode }}"
 
-# The compatibility property is what keeps a pool importable by the ZFS
-# version that may have to take it back; it is set once by the operator at
-# creation or before a migration, so the role only checks it.
+# The compatibility property keeps a pool importable by the ZFS version that
+# may have to take it back. The operator sets it, at creation or before a
+# migration; the role compares and never changes a pool property.
 - name: ZFS | Read pool compatibility
   ansible.builtin.command:
-    cmd: "zpool get -H -o value compatibility {{ item.key }}"
-  loop: "{{ zfs_pool_compatibility | dict2items }}"
+    argv: ["zpool", "get", "-H", "-o", "value", "compatibility", "{{ item.name }}"]
+  loop: "{{ _zfs_pools_present | selectattr('compatibility', 'defined') | rejectattr('compatibility', 'none') | list }}"
   loop_control:
-    label: "{{ item.key }}"
+    label: "{{ item.name }}"
   register: __zfs_compat
   changed_when: false
   check_mode: false
-  when: item.key in _zfs_pool_health
+  when: item.name in _zfs_pool_health
 
 - name: ZFS | Assert pool compatibility
   ansible.builtin.assert:
-    that: item.stdout == item.item.value
+    that: item.stdout == item.item.compatibility
     fail_msg: >-
-      Pool {{ item.item.key }} compatibility is '{{ item.stdout }}', expected
-      '{{ item.item.value }}'. Set it with zpool set compatibility=...; this
-      role does not change pool properties.
-    success_msg: "Pool {{ item.item.key }} compatibility {{ item.stdout }}"
+      Pool {{ item.item.name }} has compatibility '{{ item.stdout }}', declared
+      is '{{ item.item.compatibility }}'. Set it with zpool set
+      compatibility=...; this role does not change pool properties.
     quiet: true
   loop: "{{ __zfs_compat.results }}"
   loop_control:
-    label: "{{ item.item.key }}"
+    label: "{{ item.item.name }}"
   when: not item.skipped | default(false)
+
+# One scheduler per pool and job. The packaged cron job (scrub on the second
+# Sunday, trim on the first) honours the org.debian:periodic-* property, so a
+# pool on the timer is taken away from it and one off the timer is given back.
+- name: ZFS | Set the monthly timers
+  ansible.builtin.systemd_service:
+    name: "zfs-{{ item.1 }}-monthly@{{ item.0.name }}.timer"
+    enabled: "{{ item.0[item.1 ~ '_timer'] | bool }}"
+    state: "{{ item.0[item.1 ~ '_timer'] | bool | ternary('started', 'stopped') }}"
+  loop: "{{ _zfs_pools_present | product(['scrub', 'trim']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
+  when:
+    - item.0[item.1 ~ '_timer'] is defined
+    - item.0[item.1 ~ '_timer'] is not none
+
+- name: ZFS | Hand the job to the timer or back to the packaged cron job
+  community.general.zfs:
+    name: "{{ item.0.name }}"
+    state: present
+    extra_zfs_properties: "{{ {'org.debian:periodic-' ~ item.1: item.0[item.1 ~ '_timer'] | bool | ternary('disable', 'enable')} }}"
+  loop: "{{ _zfs_pools_present | product(['scrub', 'trim']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
+  when:
+    - item.0[item.1 ~ '_timer'] is defined
+    - item.0[item.1 ~ '_timer'] is not none
+    - item.0.name in _zfs_pool_health
+
+- name: ZFS | Read the state of the declared timers
+  ansible.builtin.command:
+    argv: ["systemctl", "is-active", "zfs-{{ item.1 }}-monthly@{{ item.0.name }}.timer"]
+  loop: "{{ _zfs_pools_present | product(['scrub', 'trim']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
+  register: __zfs_timers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - item.0[item.1 ~ '_timer'] is defined
+    - item.0[item.1 ~ '_timer'] is not none
+
+- name: ZFS | Assert the timers are in their declared state
+  ansible.builtin.assert:
+    that: (item.stdout == 'active') == (item.item.0[item.item.1 ~ '_timer'] | bool)
+    fail_msg: >-
+      The {{ item.item.1 }} timer of pool {{ item.item.0.name }} is
+      {{ item.stdout }}, declared {{ item.item.0[item.item.1 ~ '_timer'] | bool | ternary('active', 'inactive') }}.
+    quiet: true
+  loop: "{{ __zfs_timers.results }}"
+  loop_control:
+    label: "{{ item.item.0.name }} {{ item.item.1 }}"
+  when: not item.skipped | default(false)
+  ignore_errors: "{{ ansible_check_mode }}"

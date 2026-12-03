@@ -29,7 +29,6 @@
     # the pools through its storage definitions.
     - role: storage/zfs
       tags: [zfs]
-      when: zfs_import_pools | length > 0 or zfs_arc_max_gib | int > 0
     # Before packages: a fresh install ships the enterprise repo enabled, and
     # every apt update fails (401) until the repos phase replaces the sources.
     - role: proxmox

@@ -22,11 +22,13 @@ pve_module_blacklist: ["xe"]
 pve_vfio_softdeps: ["xe", "ahci"]
 
 ## ZFS
-zfs_arc_max_gib: 8 # zvols already bypass the ARC for data, so set a small ceiling
-zfs_import_pools: ["nvme"]
-zfs_scrub_pools: ["nvme"]
-zfs_trim_pools: ["nvme"]
-zfs_zed_enabled: true
+zfs_module_parameters:
+  zfs_arc_max: 8589934592 # 8 GiB: zvols already bypass the ARC for data, so a small ceiling
+zfs_pools:
+  - name: nvme
+    scrub_timer: true # monthly, on the systemd timer instead of the packaged cron job
+    trim_timer: true
+zfs_zed: true
 zfs_zed_settings:
   ZED_EMAIL_ADDR: root # auto-forwarded to the configured proxmox SMTP target
   ZED_NOTIFY_INTERVAL_SECS: 3600 # Max one notification per event class per hour

@@ -1,9 +1,9 @@
 ---
-# /etc/hostid is written before the first ZFS-capable boot (cloud-init vendor
-# data on guests), because the SPL reads it at module load and records it in
-# the pool. A guest rebuilt with the same value imports its pool without -f.
-# Writing it here would be too late for a pool already imported under another
-# value, so the role only checks.
+# /etc/hostid has to exist before the first boot that loads ZFS, because the
+# SPL reads it at module load and records it in the pool. A host rebuilt with
+# the same value imports its pool without force. Writing it here would be too
+# late for a pool already imported under another value, so the role only
+# checks.
 
 - name: ZFS | Read /etc/hostid
   ansible.builtin.command:
@@ -13,7 +13,7 @@
   failed_when: false
   check_mode: false
 
-- name: ZFS | Assert the hostid matches the declared value
+- name: ZFS | Assert the host id is the declared one
   vars:
     # Four little-endian bytes: the declared hex pairs in reverse order.
     __zfs_hostid_expected: "{{ zfs_hostid[6:8] ~ zfs_hostid[4:6] ~ zfs_hostid[2:4] ~ zfs_hostid[0:2] }}"
@@ -23,10 +23,9 @@
       - __zfs_hostid_file.rc == 0
       - __zfs_hostid_actual == __zfs_hostid_expected
     fail_msg: >-
-      /etc/hostid does not hold the declared hostid {{ zfs_hostid }} (file
+      /etc/hostid does not hold the declared host id {{ zfs_hostid }} (file
       {{ 'missing' if __zfs_hostid_file.rc != 0 else 'holds bytes ' ~ __zfs_hostid_actual }}).
-      A guest gets it from the cloud-init vendor data at first boot; fix the
-      definition and rebuild, or write it with zgenhostid -f before any pool
-      is imported.
-    success_msg: "hostid {{ zfs_hostid }}"
+      It has to be written before ZFS is first loaded: fix what provisions the
+      host and rebuild it, or write it with zgenhostid -f before any pool is
+      imported.
     quiet: true

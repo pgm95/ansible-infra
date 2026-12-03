@@ -1,0 +1,173 @@
+---
+# The packaged units load the module at boot. In the run that installs the
+# userland on an already running kernel, nothing has loaded it yet.
+- name: ZFS | Load the ZFS module
+  community.general.modprobe:
+    name: zfs
+    state: present
+  failed_when: false
+
+- name: ZFS | Check for the ZFS module
+  ansible.builtin.stat:
+    path: /sys/module/zfs/parameters
+  register: __zfs_module
+
+# A dry run of a fresh host has no module yet: the failure is shown and the
+# pool, dataset and parameter work is skipped.
+- name: ZFS | Assert ZFS is present where ZFS is declared
+  ansible.builtin.assert:
+    that: __zfs_module.stat.exists
+    fail_msg: >-
+      The zfs module is not loaded on {{ inventory_hostname }}, and pools or
+      module parameters are declared for it. This role installs nothing: the
+      module comes with the kernel and the userland with the host's packages.
+    quiet: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: ZFS | Record whether ZFS is present
+  ansible.builtin.set_fact:
+    _zfs_present: "{{ __zfs_module.stat.exists }}"
+
+# One options line, written for the next module load. A parameter that is not
+# declared keeps the module's default.
+- name: ZFS | Deploy the module parameters for the next boot
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/zfs.conf
+    content: |
+      # Managed by Ansible - storage/zfs role
+      options zfs {{ _zfs_parameters | map(attribute='key') | zip(_zfs_parameters | map(attribute='value')) | map('join', '=') | join(' ') }}
+    owner: root
+    group: root
+    mode: "0644"
+  notify: ZFS | Update initramfs
+  when: _zfs_parameters | length > 0
+
+# Now, not at play end: a failure in a later role would drop the notification
+# and the next boot would come up on the old values.
+- name: ZFS | Rebuild the initramfs now
+  ansible.builtin.meta: flush_handlers
+
+- name: ZFS | Parameters of the running module
+  when:
+    - _zfs_parameters | length > 0
+    - _zfs_present
+  block:
+    # One line per parameter: its name, whether it can be written at runtime,
+    # and its value. A name the module does not have shows as missing.
+    - name: ZFS | Read the running module parameters
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          for name in {{ _zfs_parameters | map(attribute='key') | join(' ') }}; do
+            file=/sys/module/zfs/parameters/$name
+            if [ -e "$file" ]; then
+              # By the file's mode: root passes a plain writability test on any file.
+              case "$(stat -c %A "$file")" in ?-w*|?rw*) kind=live ;; *) kind=boot ;; esac
+              echo "$name $kind $(cat "$file")"
+            else
+              echo "$name missing -"
+            fi
+          done
+        executable: /bin/bash
+      register: __zfs_running
+      changed_when: false
+      check_mode: false
+
+    - name: ZFS | Assert the module knows every declared parameter
+      ansible.builtin.assert:
+        that: __zfs_running.stdout_lines | select('search', ' missing -$') | list | length == 0
+        fail_msg: >-
+          The zfs module has no parameter named
+          {{ __zfs_running.stdout_lines | select('search', ' missing -$') | map('split') | map('first') | join(', ') }}.
+          Check the names against the module parameters of this ZFS version.
+        quiet: true
+
+    - name: ZFS | Work out which parameters differ
+      ansible.builtin.set_fact:
+        _zfs_parameter_changes: >-
+          {%- set out = [] -%}
+          {%- for line in __zfs_running.stdout_lines -%}
+          {%- set parts = line.split(' ', 2) -%}
+          {%- set want = zfs_module_parameters[parts[0]] | string -%}
+          {%- if parts[2] != want -%}
+          {%- set _ = out.append({'name': parts[0], 'kind': parts[1], 'running': parts[2], 'want': want}) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: ZFS | Report parameters that would change live (check mode)
+      ansible.builtin.debug:
+        msg: "{{ item.name }} would change live: {{ item.running }} -> {{ item.want }}"
+      changed_when: true
+      loop: "{{ _zfs_parameter_changes | selectattr('kind', 'equalto', 'live') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: ansible_check_mode
+
+    # The module refuses a value that conflicts with the current value of
+    # another one (a floor above the ceiling), so the order matters and depends
+    # on the direction of the change. Whatever is refused in the first pass is
+    # written again in the second, when the others have their new values.
+    - name: ZFS | Write the parameters that differ, first pass
+      ansible.builtin.shell:
+        cmd: "echo {{ item.want }} > /sys/module/zfs/parameters/{{ item.name }}"
+      loop: "{{ _zfs_parameter_changes | selectattr('kind', 'equalto', 'live') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: __zfs_first_pass
+      changed_when: __zfs_first_pass.rc == 0
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: ZFS | Write the parameters the first pass was refused
+      ansible.builtin.shell:
+        cmd: "echo {{ item.item.want }} > /sys/module/zfs/parameters/{{ item.item.name }}"
+      loop: "{{ __zfs_first_pass.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      changed_when: true
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: ZFS | Read the running module parameters again
+      ansible.builtin.shell:
+        cmd: |
+          for name in {{ _zfs_parameter_changes | selectattr('kind', 'equalto', 'live') | map(attribute='name') | join(' ') }}; do
+            echo "$name $(cat /sys/module/zfs/parameters/$name)"
+          done
+        executable: /bin/bash
+      register: __zfs_after
+      changed_when: false
+      when:
+        - not ansible_check_mode
+        - _zfs_parameter_changes | selectattr('kind', 'equalto', 'live') | list | length > 0
+
+    - name: ZFS | Assert the running module took the declared values
+      ansible.builtin.assert:
+        that: __zfs_refused | length == 0
+        fail_msg: >-
+          The running zfs module did not take: {{ __zfs_refused | join(', ') }}.
+          The value is in /etc/modprobe.d/zfs.conf for the next boot; check it
+          against what this ZFS version accepts.
+        quiet: true
+      vars:
+        __zfs_refused: >-
+          {%- set out = [] -%}
+          {%- for line in __zfs_after.stdout_lines | default([]) -%}
+          {%- set parts = line.split(' ', 1) -%}
+          {%- if parts[1] != (zfs_module_parameters[parts[0]] | string) -%}
+          {%- set _ = out.append(parts[0] ~ '=' ~ parts[1] ~ ' (declared ' ~ zfs_module_parameters[parts[0]] ~ ')') -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+      when: not ansible_check_mode
+
+    - name: ZFS | Note parameters that only change at the next module load
+      ansible.builtin.set_stats:
+        data:
+          notices:
+            - "zfs: {{ item.name }} is {{ item.running }} and becomes {{ item.want }} at the next boot; a loaded module cannot change it"
+        per_host: true
+      loop: "{{ _zfs_parameter_changes | selectattr('kind', 'equalto', 'boot') | list }}"
+      loop_control:
+        label: "{{ item.name }}"

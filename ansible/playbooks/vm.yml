@@ -71,7 +71,6 @@
       when: firmware_enabled
     - role: storage/zfs
       tags: [zfs]
-      when: zfs_import_pools | length > 0 or zfs_arc_max_gib | int > 0
     - role: storage/smartd
       tags: [smartd]
       when: smartd_enabled

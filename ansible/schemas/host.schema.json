@@ -1500,47 +1500,15 @@
       "description": "Units smbd is ordered after"
     },
     "zfs_hostid": {
-      "type": "string",
-      "description": "Expected /etc/hostid as 8 hex digits (asserted); templated from the environment"
-    },
-    "zfs_arc_max_gib": {
       "type": [
-        "integer",
-        "string"
+        "string",
+        "null"
       ],
-      "description": "ZFS ARC ceiling in GiB (0 = unmanaged); may be a template"
-    },
-    "zfs_arc_min_gib": {
-      "type": [
-        "integer",
-        "string"
-      ],
-      "description": "ZFS ARC floor in GiB (0 = module default); may be a template"
-    },
-    "zfs_import_pools": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Pools imported at boot and now; must end up ONLINE"
+      "description": "Host id /etc/hostid must hold, as 8 hex digits"
     },
     "zfs_import_readonly": {
       "type": "boolean",
       "description": "Import missing pools read-only (rehearsal only)"
-    },
-    "zfs_pool_compatibility": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "Expected compatibility property per pool (asserted)"
-    },
-    "zfs_trim_pools": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "SSD pools that get the monthly trim timer"
     },
     "zfs_datasets": {
       "type": "array",
@@ -1582,21 +1550,6 @@
         "additionalProperties": false
       },
       "description": "Datasets created if absent with enforced properties and root ownership"
-    },
-    "zfs_shares_off": {
-      "type": "boolean",
-      "description": "Force sharenfs and sharesmb off on every dataset of a managed pool"
-    },
-    "zfs_scrub_pools": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Pools with the monthly scrub timer"
-    },
-    "zfs_zed_enabled": {
-      "type": "boolean",
-      "description": "Render zed.rc from zfs_zed_settings"
     },
     "zfs_zed_settings": {
       "type": "object",
@@ -2124,6 +2077,59 @@
         "additionalProperties": false
       },
       "description": "dpkg holds applied after the installs; state absent releases"
+    },
+    "zfs_module_parameters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "null"
+        ]
+      },
+      "description": "Parameters of the zfs kernel module, name and value"
+    },
+    "zfs_pools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "compatibility": {
+            "type": "string"
+          },
+          "scrub_timer": {
+            "type": "boolean"
+          },
+          "trim_timer": {
+            "type": "boolean"
+          },
+          "sharing": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Pools of the host"
+    },
+    "zfs_zed": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "State of the ZFS event daemon"
     }
   },
   "allOf": [

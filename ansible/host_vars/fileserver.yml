@@ -92,13 +92,15 @@ pbs_notification_matchers:
 ## ZFS. The ARC follows the VM size (2/3 of RAM, floor at half of that): 16 GiB of the 24 on prod,
 ## and the dev twin, which shares this file, scales down by itself
 zfs_hostid: "{{ lookup('env', 'FILESERVER_HOSTID') }}"
-zfs_arc_max_gib: "{{ (ansible_facts['memtotal_mb'] * 2 / 3 / 1024) | round | int }}"
-zfs_arc_min_gib: "{{ (ansible_facts['memtotal_mb'] / 3 / 1024) | round | int }}"
-zfs_import_pools: [sata]
-zfs_pool_compatibility: { sata: openzfs-2.3 }
-zfs_shares_off: true # Sharing belongs to the nfs and samba roles
-zfs_scrub_pools: [sata] # Monthly scrub on the systemd timer instead of the packaged cron
-zfs_zed_enabled: true
+zfs_module_parameters: # whole GiB, in bytes
+  zfs_arc_max: "{{ (ansible_facts['memtotal_mb'] * 2 / 3 / 1024) | round | int * 1073741824 }}"
+  zfs_arc_min: "{{ (ansible_facts['memtotal_mb'] / 3 / 1024) | round | int * 1073741824 }}"
+zfs_pools:
+  - name: sata
+    compatibility: openzfs-2.3
+    scrub_timer: true # monthly, on the systemd timer instead of the packaged cron job
+    sharing: false # sharing belongs to the nfs and samba roles
+zfs_zed: true
 zfs_zed_settings:
   ZED_EMAIL_ADDR: root # auto-forwarded to the configured proxmox SMTP target
   ZED_NOTIFY_INTERVAL_SECS: 3600 # Max one notification per event class per hour

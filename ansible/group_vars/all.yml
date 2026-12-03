@@ -252,18 +252,13 @@ docker_packages_hold: true           # (boolean) Apply dpkg hold to docker_packa
 # docker_wait_for_units: []          # (list) systemd units docker.service waits for at boot (After=/Wants=)
 
 ## Role: storage/zfs (hosts that already have ZFS; installs nothing)
-# zfs_hostid: ""                     # (string) Expected /etc/hostid, 8 hex digits (asserted)
-# zfs_arc_max_gib: 0                 # (integer) ARC ceiling in GiB (0 = unmanaged)
-# zfs_arc_min_gib: 0                 # (integer) ARC floor in GiB (0 = module default)
-# zfs_import_pools: []               # (list) Pools imported at boot and now; must be ONLINE
-# zfs_import_readonly: false         # (boolean) Import missing pools read-only (rehearsal only)
-# zfs_pool_compatibility: {}         # (dict) pool -> expected compatibility property (asserted)
+# zfs_hostid: null                   # (string) Host id /etc/hostid must hold, 8 hex digits (compared only)
+# zfs_module_parameters: {}          # (dict) zfs kernel module parameters, name -> value in the module's units
+# zfs_pools: []                      # (list) {name, compatibility, scrub_timer, trim_timer, sharing, state}
+# zfs_import_readonly: false         # (boolean) Import a missing pool read-only in this run (rehearsal)
 # zfs_datasets: []                   # (list) {name, properties, owner, group, mode}
-# zfs_shares_off: false              # (boolean) Force sharenfs/sharesmb off on every dataset
-# zfs_scrub_pools: []                # (list) Pools with the monthly scrub timer (others keep the packaged cron)
-# zfs_trim_pools: []                 # (list) SSD pools with the monthly trim timer (others keep the packaged cron)
-# zfs_zed_enabled: false             # (boolean) Render zed.rc from zfs_zed_settings and keep ZED running
-# zfs_zed_settings: {}               # (dict) ZED_* settings; anything not listed is ZED's default
+# zfs_zed: null                      # (boolean) true runs the ZFS event daemon, false stops it
+# zfs_zed_settings: {}               # (dict) ZED_* settings, the whole content of zed.rc
 
 ## Role: storage/smartd
 # smartd_enabled: false              # (boolean) SMART monitoring of locally owned disks

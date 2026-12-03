@@ -1,91 +1,133 @@
 ---
-# ============================================================================
-# ZFS Role - Argument Specifications
-# ============================================================================
-# Provides IDE autocompletion and validation for role variables
-# Run: ansible-doc -t role roles/storage/zfs
-
 argument_specs:
   main:
     short_description: Configure ZFS on a host that already has it
     description:
-      - Asserts the hostid, manages the ARC ceiling and floor, enables the
-        per-pool boot import unit and imports declared pools now, asserts
-        pool health and the compatibility property, creates datasets and
-        enforces their properties and root ownership, and where declared
-        schedules scrubs and trims with systemd timers and manages ZED
-      - Installs no packages and never creates or destroys pools
-      - Never forces an import; a pool last accessed by another hostid fails
-        the play with the offending hostid
+      - Configures ZFS where a host declares something for it. A host that
+        declares nothing is not touched, so the role is listed in a play
+        without a condition.
+      - It installs nothing and never creates or destroys a pool. The module
+        comes with the kernel and the userland with the host's packages; a
+        pool is adopted as it exists on its devices. Where pools or module
+        parameters are declared and the module is not loaded, the role loads
+        it, and fails when it cannot.
+      - A declared pool is imported at boot through the packaged
+        zfs-import unit of its name, by device id and without a cache file,
+        and imported now when it is missing. The role never forces an import;
+        a pool last accessed by another host id fails the run with that id.
+      - Only what a pool entry lists is managed. Its compatibility is
+        compared and never set. Its scrub and trim run from the packaged
+        monthly systemd timers where declared, and stay with the packaged
+        cron job where not.
+      - Datasets are created when absent and their listed properties brought
+        back when they differ. A property that can only be set at creation
+        and differs fails the run. The role never destroys a dataset.
+      - Module parameters are written to one options line in
+        /etc/modprobe.d/zfs.conf for the next load, with an initramfs rebuild
+        where that changed, and applied to the running module where it lets
+        them be written. Afterwards the role reads the running values back
+        and fails on one the module did not take.
+      - The role owns zed.rc whole when settings are declared, because ZED
+        reads that one file. It is sourced as shell, so the shell checks a
+        new file before it replaces the old one.
+      - No phase tags. The role runs or is skipped as a whole with the zfs
+        tag.
 
     options:
       zfs_hostid:
-        description: Expected content of /etc/hostid as 8 hex digits. Empty leaves it unchecked
+        description:
+          - Host id the host must have in /etc/hostid, as 8 lowercase hex
+            digits. Compared only. Unset compares nothing.
+          - ZFS records the id in a pool, and a host rebuilt with the same
+            value imports the pool without force. The file has to exist
+            before ZFS is first loaded, so whatever provisions the host
+            writes it.
         type: str
-        default: ""
-      zfs_arc_max_gib:
-        description: ARC ceiling in GiB, applied live and at boot. 0 leaves it unmanaged
-        type: int
-        default: 0
-      zfs_arc_min_gib:
-        description: ARC floor in GiB. 0 leaves the module default
-        type: int
-        default: 0
-      zfs_import_pools:
-        description: Pools imported at boot and now; each must end up ONLINE
-        type: list
-        elements: str
-        default: []
-      zfs_import_readonly:
-        description: Import missing pools read-only. A rehearsal switch, never persisted
-        type: bool
-        default: false
-      zfs_pool_compatibility:
-        description: Expected compatibility property per pool, asserted only
+      zfs_module_parameters:
+        description:
+          - Parameters of the zfs kernel module, as a dict of name and value
+            the way the module takes them (sizes in bytes). Empty writes no
+            file and changes nothing on the running module.
+          - A key set to null is left out. A name the module does not have
+            fails the run. A parameter the loaded module does not let be
+            written takes effect at the next boot, and the role says so.
         type: dict
         default: {}
-      zfs_trim_pools:
-        description: Pools that get the monthly trim timer and are taken from the packaged cron
-        type: list
-        elements: str
-        default: []
-      zfs_datasets:
-        description: Datasets to create and keep in the declared state
+      zfs_pools:
+        description: Pools of the host. Empty manages none.
         type: list
         elements: dict
         default: []
         options:
           name:
-            description: Dataset name including the pool
+            description: Name of the pool
+            type: str
+            required: true
+          compatibility:
+            description: Value the pool's compatibility property must have.
+              Compared, never set. Unset compares nothing.
+            type: str
+          scrub_timer:
+            description: true runs the scrub of this pool from the packaged
+              monthly timer and takes it away from the packaged cron job;
+              false stops the timer and gives it back. Unset leaves both as
+              they are.
+            type: bool
+          trim_timer:
+            description: The same for the trim of a pool on SSDs
+            type: bool
+          sharing:
+            description: false switches sharenfs and sharesmb off on every
+              filesystem of the pool, for a host where other roles own
+              sharing. Unset or true leaves the properties as they are.
+            type: bool
+          state:
+            description: absent stops importing the pool at boot. The pool
+              itself is not exported or touched. An entry without it is
+              imported and must be ONLINE.
+            type: str
+            choices: [present, absent]
+      zfs_import_readonly:
+        description: Imports a missing pool read-only in this run, for a
+          migration rehearsal. It is not kept, the boot import is unaffected.
+        type: bool
+        default: false
+      zfs_datasets:
+        description: Datasets of the declared pools. Empty manages none.
+        type: list
+        elements: dict
+        default: []
+        options:
+          name:
+            description: Full name of the dataset, starting with its pool
             type: str
             required: true
           properties:
-            description: zfs properties enforced on the dataset (creation-only ones warn when they differ)
+            description: ZFS properties of the dataset, as ZFS spells names
+              and values. A key set to null is not managed.
             type: dict
-            default: {}
           owner:
-            description: Owner of the dataset root (uid or name), applied non-recursively
-            type: raw
-          group:
-            description: Group of the dataset root (gid or name), applied non-recursively
-            type: raw
-          mode:
-            description: Mode of the dataset root, applied non-recursively
+            description: Owner of the dataset's mountpoint, by name or
+              numeric id. Applied to that directory alone, never to its
+              content. Unset leaves the ownership alone.
             type: str
-      zfs_shares_off:
-        description: Force sharenfs=off and sharesmb=off on every dataset of a managed pool
+          group:
+            description: Group of the mountpoint. Unset uses the owner.
+            type: str
+          mode:
+            description: Mode of the mountpoint. Unset leaves it as it is.
+            type: str
+      zfs_zed:
+        description: State of the ZFS event daemon. true enables and starts
+          it, false stops and disables it. Unset leaves it as the package
+          set it up.
         type: bool
-        default: false
-      zfs_scrub_pools:
-        description: Pools that get the monthly scrub timer and are taken from the packaged cron
-        type: list
-        elements: str
-        default: []
-      zfs_zed_enabled:
-        description: Render zed.rc from zfs_zed_settings and keep ZED running
-        type: bool
-        default: false
       zfs_zed_settings:
-        description: ZED_* settings making up zed.rc; anything not listed is ZED's default
+        description:
+          - Settings of the event daemon, as a dict of ZED_ names and values.
+            They are the whole content of zed.rc; a setting that is not
+            listed keeps the daemon's built-in default. A key set to null is
+            left out.
+          - Empty leaves zed.rc as the package ships it.
         type: dict
         default: {}
