@@ -1,31 +1,23 @@
 ---
-# ============================================================================
-# Swap Role - Argument Specifications
-# ============================================================================
-# Provides IDE autocompletion and validation for role variables
-# Run: ansible-doc -t role roles/common/swap
-
 argument_specs:
   main:
-    short_description: Swap management for container/VM workloads
+    short_description: Use declared block devices as swap
     description:
-      - Disables swap immediately via swapoff
-      - Removes swap entries from /etc/fstab
-      - Recommended for Kubernetes and container hosts
-      - Alternatively declares existing swap devices in /etc/fstab and activates them
-
+      - Adds each declared device to /etc/fstab and activates it. A host that
+        declares none is not touched, so the role is listed in a play without
+        a condition.
+      - A device must already carry a swap signature. The role never formats
+        one, so a wrong name in the inventory cannot cost a filesystem.
+      - It never deactivates swap or removes an fstab entry, the ones it
+        wrote included.
+      - No phase tags. The role runs or is skipped as a whole with the swap
+        tag.
 
     options:
-      # ========================================================================
-      # Feature Control
-      # ========================================================================
-      swap_disable:
-        description: Disable swap (recommended for container workloads)
-        type: bool
-        default: false
-
       swap_devices:
-        description: Block devices to use as swap. They must already carry a swap signature; the role never formats. Not together with swap_disable
+        description: Block devices used as swap, by path (/dev/vda2) or by a
+          stable link to one (/dev/disk/by-uuid/...). The path is written to
+          fstab as declared. Empty uses none.
         type: list
         elements: str
         default: []

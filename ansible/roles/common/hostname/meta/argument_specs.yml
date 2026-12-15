@@ -1,38 +1,25 @@
 ---
-# ============================================================================
-# Hostname Role - Argument Specifications
-# ============================================================================
-# Provides IDE autocompletion and validation for role variables
-# Run: ansible-doc -t role roles/common/hostname
-
 argument_specs:
   main:
-    short_description: Hostname and FQDN configuration with /etc/hosts
+    short_description: Set the host name and make it resolve locally
     description:
-      - Sets system hostname via ansible.builtin.hostname module
-      - Manages /etc/hosts with proper FQDN entries
-      - Auto-detects primary IP address
-
+      - Sets the static host name where one is declared, and writes one line
+        in /etc/hosts that maps it to 127.0.1.1, the address Debian uses for
+        a host name without a declared address. A host that declares no name
+        is not touched, so the role is listed in a play without a condition.
+      - The line is the only part of /etc/hosts the role writes; it replaces
+        an earlier 127.0.1.1 line and leaves every other line alone. A line
+        that maps the old name to another address is not the role's to
+        remove; whatever wrote it cleans it up.
+      - Afterwards the role asks the resolver for the name and fails when it
+        does not reach the declared address.
+      - Where the host is installed by cloud-init or the Proxmox installer,
+        that tool owns the name and /etc/hosts; do not declare one there.
+      - No phase tags. The role runs or is skipped as a whole with the
+        hostname tag.
 
     options:
-      # ========================================================================
-      # Feature Control
-      # ========================================================================
-      hostname_configure:
-        description: Enable/disable hostname configuration
-        type: bool
-        default: false
-
-      hostname_domain_suffix:
-        description: Domain suffix for FQDN construction
+      hostname_name:
+        description: Static host name, a single label without a domain.
+          Unset leaves the name and /etc/hosts as they are.
         type: str
-        default: ""
-
-      # ========================================================================
-      # Optional Overrides
-      # ========================================================================
-      hostname:
-        description: >-
-          System hostname to set. Falls back to hostname_default when undefined.
-        type: str
-        required: false

@@ -17,8 +17,7 @@ ansible_python_interpreter: /usr/bin/python3
 # unattended_upgrades_options: {}            # (dict) Unattended-Upgrade keys (Automatic-Reboot, Mail, ...); unlisted keep their default
 
 ## Role: common/timezone
-system_timezone: Etc/UTC             # (string) Canonical IANA name (Etc/UTC, America/New_York), not an alias such as UTC
-                                     #   Empty string leaves the timezone unmanaged
+timezone_name: Etc/UTC               # (string) Zone as tzdata names it (Etc/UTC, not UTC); unset leaves the zone alone
 
 ## Role: common/firmware (VMs only)
 # firmware_enabled: false            # (boolean) Install vendor firmware for passed-through hardware and bind the driver
@@ -30,9 +29,7 @@ system_timezone: Etc/UTC             # (string) Canonical IANA name (Etc/UTC, Am
 # kernel_reboot_timeout: 600         # (integer) Seconds to wait for the guest after the kernel reboot
 
 ## Role: common/hostname
-hostname_configure: false            # (boolean) Enable hostname configuration
-# hostname: ""                       # (string) Override hostname (default: inventory_hostname)
-# hostname_domain_suffix: ""         # (string) Domain suffix for FQDN (e.g., "home.arpa")
+# hostname_name: null                # (string) Static host name, mapped to 127.0.1.1 in /etc/hosts; unset leaves both alone
 
 ## Role: common/users
 users_sudo_nopasswd: false           # (boolean) Allow sudo without password
@@ -131,8 +128,7 @@ packages_extra_list: [] # (list) Additional packages defined in host_vars
 # pve_notification_matchers: []      # (list) {name, enabled, options}; empty leaves the stock matcher
 
 ## Role: common/swap
-swap_disable: true                   # (boolean) Disable swap
-# swap_devices: []                   # (list) Existing swap devices to use; not together with swap_disable
+# swap_devices: []                   # (list) Devices already carrying a swap signature, added to fstab and activated
 
 ## Role: common/dotfiles
 dotfiles_enabled: false              # (boolean) Enable dotfiles deployment

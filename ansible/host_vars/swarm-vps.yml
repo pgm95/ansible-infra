@@ -5,11 +5,9 @@ vps_provider: racknerd
 
 users_root_password: "{{ lookup('env', 'UNIVERSAL_PASS') }}" # Console only
 
-swap_disable: false
 swap_devices: [/dev/vda2] # The partition the provider's image ships as swap.
 
-hostname_configure: true
-hostname: "{{ inventory_hostname }}"
+hostname_name: "{{ inventory_hostname }}" # The provider's installer names the host after its own scheme.
 
 packages_install_sets: [base, shell, network]
 

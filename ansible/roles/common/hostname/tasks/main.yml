@@ -1,51 +1,51 @@
 ---
-# Hostname and FQDN configuration with /etc/hosts management
+- name: Hostname | Set the host name
+  when: hostname_name is not none
+  block:
+    - name: Hostname | Assert the name is a single label
+      ansible.builtin.assert:
+        that: hostname_name is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+        fail_msg: >-
+          hostname_name must be one lowercase label of letters, digits and
+          inner hyphens, without a domain (got: {{ hostname_name }}).
+        quiet: true
 
-### Resolve hostname and FQDN
-- name: Hostname | Set default hostname if not defined
-  ansible.builtin.set_fact:
-    hostname: "{{ inventory_hostname }}"
-  when: hostname is not defined
+    - name: Hostname | Set the static host name
+      ansible.builtin.hostname:
+        name: "{{ hostname_name }}"
+        use: systemd
 
-- name: Hostname | Set FQDN from domain suffix
-  ansible.builtin.set_fact:
-    _fqdn: "{{ hostname }}.{{ hostname_domain_suffix }}"
-  when: hostname_domain_suffix | length > 0
+    - name: Hostname | Map the name in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^{{ _hostname_address | regex_escape }}\s'
+        line: "{{ _hostname_address }} {{ hostname_name }}"
+        insertafter: '^127\.0\.0\.1\s'
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
 
-### Validate
-- name: Hostname | Validate hostname is not empty
-  ansible.builtin.assert:
-    that:
-      - hostname | length > 0
-    fail_msg: >-
-      hostname resolved to an empty string. Set hostname in host_vars
-      or ensure inventory_hostname is valid.
-    quiet: true
+    # Every address the name resolves to, in the resolver's own order: it sorts
+    # loopback first, so a line elsewhere in the file mapping the name to
+    # another address only shows as an extra address.
+    - name: Hostname | Resolve the name
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, "{{ hostname_name }}"]
+      register: __hostname_resolved
+      changed_when: false
+      failed_when: false
+      check_mode: false
 
-### System Configuration
-- name: Hostname | Set system hostname
-  ansible.builtin.hostname:
-    name: "{{ hostname }}"
-
-### /etc/hosts Management
-- name: Hostname | Detect primary IP address
-  ansible.builtin.set_fact:
-    _primary_ip: "{{ ansible_facts.default_ipv4.address | default(ansible_facts.all_ipv4_addresses | default([]) | first | default('')) }}"
-
-- name: Hostname | Validate primary IP was detected
-  ansible.builtin.assert:
-    that:
-      - _primary_ip | length > 0
-    fail_msg: >-
-      Could not detect a primary IP address. Ensure gather_facts
-      includes network information.
-    quiet: true
-
-- name: Hostname | Configure /etc/hosts
-  ansible.builtin.template:
-    src: hostname_hosts.j2
-    dest: /etc/hosts
-    owner: root
-    group: root
-    mode: "0644"
-    backup: true
+    - name: Hostname | Assert the name resolves to its address
+      ansible.builtin.assert:
+        that: __hostname_addresses == [_hostname_address]
+        fail_msg: >-
+          {{ hostname_name }} resolves to
+          {{ __hostname_addresses | join(', ') | default('nothing', true) }},
+          not {{ _hostname_address }} alone. Another line of /etc/hosts maps the
+          name; remove it where it was written.
+        quiet: true
+      vars:
+        __hostname_addresses: "{{ __hostname_resolved.stdout_lines | map('split') | map('first') | unique | list }}"
+      ignore_errors: "{{ ansible_check_mode }}"

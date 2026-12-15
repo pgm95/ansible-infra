@@ -17,21 +17,19 @@
       ],
       "description": "Restrict this host to a specific environment. Omit for shared hosts."
     },
-    "hostname": {
-      "type": "string",
-      "description": "System hostname override"
+    "hostname_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Static host name, a single label; mapped to 127.0.1.1 in /etc/hosts"
     },
-    "hostname_configure": {
-      "type": "boolean",
-      "description": "Enable hostname configuration"
-    },
-    "hostname_domain_suffix": {
-      "type": "string",
-      "description": "Domain suffix for FQDN"
-    },
-    "system_timezone": {
-      "type": "string",
-      "description": "System timezone, canonical IANA name (e.g. Etc/UTC, America/New_York)"
+    "timezone_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Time zone as tzdata names it (Etc/UTC, America/Chicago)"
     },
     "ssh_password_authentication": {
       "type": "boolean",
@@ -706,16 +704,12 @@
         }
       }
     },
-    "swap_disable": {
-      "type": "boolean",
-      "description": "Disable swap"
-    },
     "swap_devices": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Existing swap devices to declare in fstab and activate (never formatted)"
+      "description": "Devices already carrying a swap signature, added to fstab and activated (never formatted)"
     },
     "net_dns_configure": {
       "type": "boolean",

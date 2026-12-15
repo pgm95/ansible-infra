@@ -18,7 +18,6 @@
     - name: Gather facts for network and system configuration
       ansible.builtin.setup:
       when: >
-        'hostname' in ansible_run_tags or
         'tailscale' in ansible_run_tags or
         'wireguard' in ansible_run_tags or
         'firewall' in ansible_run_tags or
@@ -54,7 +53,6 @@
       tags: [ssh]
     - role: common/hostname
       tags: [hostname]
-      when: hostname_configure
     - role: common/packages
       tags: [packages]
     - role: common/unattended_upgrades

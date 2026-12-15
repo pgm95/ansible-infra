@@ -1,0 +1,3 @@
+---
+# Debian's address for a host name that has no declared address of its own.
+_hostname_address: 127.0.1.1

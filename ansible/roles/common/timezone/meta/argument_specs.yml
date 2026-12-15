@@ -1,18 +1,23 @@
 ---
 argument_specs:
   main:
-    short_description: Set the system timezone
+    short_description: Set the system time zone
     description:
-      - Applies the timezone to any guest type, converging on running hosts
-      - Validates the zone exists in /usr/share/zoneinfo before applying it
-      - Leaves the host untouched when the timezone is an empty string
+      - Sets the time zone with timedatectl where one is declared. A host that
+        declares none is not touched, so the role is listed in a play without
+        a condition.
+      - The name must be one of the zones tzdata offers, as its debconf
+        choices list them. Any other name, an alias such as UTC included, is
+        refused, because the next tzdata upgrade would point /etc/localtime
+        back at the zone debconf holds.
+      - /etc/timezone is rewritten by the module where the file exists. The
+        role does not create it; Debian no longer uses it.
+      - A running daemon keeps the zone it started with until it is restarted.
+      - No phase tags. The role runs or is skipped as a whole with the
+        timezone tag.
 
     options:
-      system_timezone:
-        description: |
-          IANA timezone name applied to the host.
-          Use canonical names (America/New_York), not legacy aliases
-          (US/Eastern), which are absent from Ubuntu without tzdata-legacy.
-          An empty string leaves the timezone unmanaged.
+      timezone_name:
+        description: Time zone of the host, as tzdata names it
+          (America/Chicago, Etc/UTC). Unset leaves the zone as it is.
         type: str
-        default: Etc/UTC

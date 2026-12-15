@@ -1,5 +1,2 @@
 ---
-# Purpose: Set the system timezone on every guest, regardless of guest type.
-
-system_timezone: Etc/UTC # (string) Canonical IANA name (Etc/UTC, America/New_York), not an alias such as UTC
-                         # Empty string leaves the timezone unmanaged.
+timezone_name: null
