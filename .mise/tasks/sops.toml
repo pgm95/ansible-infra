@@ -1,9 +1,7 @@
 #:schema https://mise.jdx.dev/schema/mise-task.json
 
 ["sops:init"]
-description = " "  # Generate age key and update SOPS_CONFIG
 run = '''
-#!/usr/bin/env bash
 if [[ -f "${SOPS_AGE_KEY_FILE}" ]]; then
     echo "Age key exists: ${SOPS_AGE_KEY_FILE}"
 else
@@ -28,10 +26,8 @@ fi
 '''
 
 ["sops:encrypt"]
-description = " "  # Encrypt all plaintext secrets files
 run = '''
 {% raw %}
-#!/usr/bin/env bash
 [[ -f "${SOPS_AGE_KEY_FILE}" ]] || { echo "Error: No key. Run: mise run sops:init"; exit 1; }
 encrypted=() skipped=()
 encrypt_if_needed() {
@@ -62,20 +58,16 @@ exit 0
 '''
 
 ["sops:edit"]
-description = " "  # Edit encrypted secrets file
-usage = 'arg "<file>" help="Path to secrets file (default: shared.sops.yaml)"'
+usage = 'arg "<file>" help="Path to secrets file"'
 env.EDITOR = "code --wait"
 run = '''
-#!/usr/bin/env bash
-file="${usage_file:-${PROJECT_SECRETS_DIR}/shared.sops.yaml}"
+file="${usage_file}"
 [[ -f "${file}" ]] || { echo "Error: ${file} not found"; exit 1; }
 sops "${file}"
 '''
 
 ["sops:status"]
-description = " "  # Show encryption status of secrets files
 run = '''
-#!/usr/bin/env bash
 echo "Secrets:"
 while IFS= read -r file; do
     [[ -f "${file}" ]] || continue

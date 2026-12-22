@@ -45,9 +45,30 @@ PROXMOX_VE_USERNAME = "root@pam"
 [task_config]
 shell = "bash -c -o errexit -o nounset -o pipefail"
 
+[task_templates.playbook]
+# A group is any playbook in ansible/playbooks; hosts and tags complete from the current environment through hidden tasks.
+usage = '''
+arg "<group>" help="Group to run; each has a playbook of its name" {
+  choices {{ exec(command="cd " ~ config_root ~ "/ansible/playbooks && for f in *.yml; do printf '\"%s\" ' \"${f%.yml}\"; done") }}
+}
+flag "-l --limit <hosts>" help="Hosts or patterns of the current environment" {
+  arg "<hosts>" { complete run="{% raw %}mise run --quiet ansible:hosts{% for w in words %} {{ w | shell_quote }}{% endfor %}{% endraw %}"; }
+}
+flag "-t --tags <tags>" help="Roles or phases to run" {
+  arg "<tags>" { complete run="{% raw %}mise run --quiet ansible:tags{% for w in words %} {{ w | shell_quote }}{% endfor %}{% endraw %}"; }
+}
+arg "[args]" var=#true help="Further ansible-playbook arguments, such as --extra-vars"
+'''
+# mise would echo the script's first line, so the tasks set quiet and bash prints the expanded command.
+run = '''
+eval "set -- ${usage_args:-}"
+set -x
+ansible-playbook "ansible/playbooks/${usage_group}.yml" ${CHECK:-} \
+  ${usage_limit:+--limit "$usage_limit"} ${usage_tags:+--tags "$usage_tags"} "$@"
+'''
+
 ############################ TASKS ############################
 [tasks."env:setup"]
-description = " "  # Complete environment setup via mise
 run = [
   "mise trust || true",
   "mise install",
@@ -58,26 +79,13 @@ run = [
 ]
 
 [tasks."env:clean"]
-description = " "  # Clean up environment and cache
 usage = 'flag "--uninstall" help="Also uninstall all mise tools"'
 run = '''
-#!/usr/bin/env bash
 [[ "${usage_uninstall:-}" == "true" ]] && mise uninstall --all
 find . \( -name "*.tmp" -o -name "*.log" -o -name "__pycache__" -o -name "*.pyc" -o -name "*.egg-info" -o -name ".cache" -o -name "*_cache" -o -name ".venv" -o -name ".ansible" -o -name ".terraform" \) -exec rm -rf {} + || true
 '''
 
 [tasks."validate"]
-description = " "  # Run all pre-commit hooks
 run = [
   "pre-commit run --config {{ env.PROJECT_CONFIGS_DIR }}/pre-commit.yaml --all-files"
 ]
-
-[tasks."info"]
-description = " "  # Gather and display system facts (includes VMs/LXCs)
-env.ANSIBLE_STDOUT_CALLBACK = "json"
-env.ANSIBLE_DISPLAY_SKIPPED_HOSTS = "false"
-run = """
-#!/usr/bin/env bash
-ansible-playbook ansible/playbooks/get-facts.yml 2>/dev/null | \
-  jq -r '.plays[].tasks[] | select(.task.name == "Display host report") | .hosts[].msg'
-"""

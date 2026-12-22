@@ -1,85 +1,74 @@
 #:schema https://mise.jdx.dev/schema/mise-task.json
 
-["site:deploy"]
-description = " "  # "Create and provision all hosts"
-# Hypervisor first: storage, delegation and bind sources must exist before
-# tf:apply creates any guest on it.
-run = [
-  { task = "pve:deploy" },
-  "mise run --yes tf:apply",
-  { tasks = ["lxc:deploy", "vm:deploy", "vps:deploy"] },
-  { task = "swarm:deploy" }
-]
-
-# ================================================================================
-
-["pve:deploy"]
-raw_args = true
-description = " "  # "Configure Proxmox VE hosts"
-run = "ansible-playbook ansible/playbooks/pve.yml"
-
-["pve:check"]
-raw_args = true
-description = " "  # "Dry-run Proxmox VE host configuration"
-run = "ansible-playbook ansible/playbooks/pve.yml --check --diff"
-
-["pve:first-run"]
+["terraform"]
+alias = "tf"
 raw = true
 raw_args = true
-description = " "  # "First-time PVE host deployment with root password authentication"
+dir = "{{config_root}}/terraform/pve-guests"
+run = "terraform"
+
+["ansible:hosts"]
+hide = true
+quiet = true
+usage = 'arg "[words]" var=#true'
+run = '''
+eval "set -- ${usage_words:-}"
+for w in "$@"; do
+  [ -f "ansible/playbooks/$w.yml" ] || continue
+  ansible-inventory --list 2>/dev/null | jq -r --arg g "$w" --arg env "$MISE_ENV" \
+    '. as $i | ($i[$g].hosts // [])[] | select($i._meta.hostvars[.].env_scope == $env)'
+  break
+done
+'''
+
+["ansible:tags"]
+hide = true
+quiet = true
+usage = 'arg "[words]" var=#true'
+run = '''
+eval "set -- ${usage_words:-}"
+for w in "$@"; do
+  [ -f "ansible/playbooks/$w.yml" ] || continue
+  ansible-playbook "ansible/playbooks/$w.yml" --list-tags 2>/dev/null \
+    | sed -n 's/.*TASK TAGS: \[\(.*\)\]/\1/p' | tr ',' '\n' | tr -d ' ' | grep -vx -e '' -e always | sort -u || true
+  break
+done
+'''
+
+["ansible:deploy"]
+extends = "playbook"
+quiet = true
+
+["ansible:check"]
+extends = "playbook"
+quiet = true
+env.CHECK = "--check"
+
+["ansible:first-run:pve"]
+raw = true
+raw_args = true
 run = "ansible-playbook ansible/playbooks/pve.yml --ask-pass --user root"
 
-# ================================================================================
-
-["lxc:deploy"]
-raw_args = true
-description = " "  # "Deploy LXC containers"
-run = "ansible-playbook ansible/playbooks/lxc.yml"
-
-["lxc:check"]
-raw_args = true
-description = " "  # "Dry-run LXC provisioning"
-run = "ansible-playbook ansible/playbooks/lxc.yml --check --diff"
-
-# ================================================================================
-
-["vm:deploy"]
-raw_args = true
-description = " "  # "Deploy VMs"
-run = "ansible-playbook ansible/playbooks/vm.yml"
-
-["vm:check"]
-raw_args = true
-description = " "  # "Dry-run VM provisioning"
-run = "ansible-playbook ansible/playbooks/vm.yml --check --diff"
-
-# ================================================================================
-
-["vps:deploy"]
-raw_args = true
-description = " "  # "Deploy VPS hosts"
-run = "ansible-playbook ansible/playbooks/vps.yml"
-
-["vps:check"]
-raw_args = true
-description = " "  # "Dry-run VPS deployment"
-run = "ansible-playbook ansible/playbooks/vps.yml --check --diff"
-
-["vps:first-run"]
+["ansible:first-run:vps"]
 raw = true
-raw_args = true
-description = " "  # "First-time deployment with password authentication"
-# The bootstrap runs over the public address, before the tunnel exists, so the sshd binding is
-# deferred (ssh_listen_defer): binding to the tunnel address mid-play would refuse every new
-# connection the play opens (rsync). The second step runs the ssh role over the tunnel and
-# applies the binding; it fails visibly when the tunnel is not reachable from here. Arguments
-# go to the first step only.
+usage = '''
+arg "[args]" var=#true help="Passed to the bootstrap step only: --limit, --tags, --extra-vars"
+'''
+# Step one bootstraps over the public address with the sshd binding deferred, since binding mid-play refuses the play's own connections.
+# Step two binds over the tunnel, and fails while the tunnel is unreachable.
 run = [
-  "ansible-playbook ansible/playbooks/vps.yml --ask-pass --user root --extra-vars '{\"ansible_host\": \"{{ env.VPS_PUBLIC_IP }}\", \"ssh_listen_defer\": true}'",
-  { task = "vps:bind" },
+  '''eval "set -- ${usage_args:-}"; ansible-playbook ansible/playbooks/vps.yml --ask-pass --user root --extra-vars '{"ansible_host": "{{ env.VPS_PUBLIC_IP }}", "ssh_listen_defer": true}' "$@"''',
+  "ansible-playbook ansible/playbooks/vps.yml --tags ssh",
 ]
 
-["vps:bind"]
-hide = true
-description = " "  # "Apply the sshd tunnel binding after a first run"
-run = "ansible-playbook ansible/playbooks/vps.yml --tags ssh"
+["ansible:swarm-status"]
+env.ANSIBLE_STDOUT_CALLBACK = "json"
+env.ANSIBLE_CALLBACKS_ENABLED = "default"
+run = """
+ansible-playbook ansible/playbooks/swarm.yml --tags status 2>/dev/null \
+  | jq -r '.plays[].tasks[]
+    | select(.task.name == "Display cluster summary")
+    | .hosts | to_entries[]
+    | select(.value.msg != null)
+    | .value.msg' 2>/dev/null
+"""
