@@ -1,7 +1,7 @@
 # Ansible Infrastructure Automation
 
-Automation for provisioning and configuring VPS servers, Proxmox VMs, LXC containers, and Docker Swarm clusters.
-Uses [Terraform](https://github.com/bpg/terraform-provider-proxmox) for Proxmox guest lifecycle and Ansible for guest configuration.
+Automation for configuring Proxmox VE hypervisors and for provisioning and configuring their VMs and LXC containers, VPS servers, and Docker Swarm clusters.
+Uses [Terraform](https://github.com/bpg/terraform-provider-proxmox) for Proxmox guest lifecycle and Ansible for hypervisor and guest configuration.
 [Mise](https://mise.jdx.dev) handles task management, tool versioning, and environment isolation.
 Supports multi-environment deployments (dev/prod) with SOPS + age secret encryption.
 
@@ -9,13 +9,12 @@ Supports multi-environment deployments (dev/prod) with SOPS + age secret encrypt
 
 - [mise](https://mise.jdx.dev)
 - Proxmox host accessible via SSH
-- VPS if public-facing host is needed
-- Tailscale for hosts that need it
+- VPS if public-facing host is needed (acts as a WireGuard endpoint and TCP relay, not a cluster member)
+- A router that terminates the WireGuard tunnel and serves DHCP/DNS for the guest VLANs
 
 ## Getting Started
 
 ```bash
-git clone <repo-url> && cd ansible-infra
 mise trust && mise run env:setup
 mise run sops:init
 mise run validate
@@ -25,9 +24,16 @@ mise run validate
 
 ### Responsibility Boundary
 
-**Terraform** owns Proxmox guest lifecycle. Resource definitions (VMIDs, disk layouts, network, device passthrough, bind mounts) live in `terraform/locals.tf`. Environment scoping uses Terraform workspaces aligned to `MISE_ENV`.
+**Terraform** owns Proxmox guest lifecycle, plus what exists on a hypervisor only to serve guests: bridges, PCI and USB resource mappings, and backup jobs. Resource definitions (VMIDs, disk layouts, network, device passthrough, bind mounts) live in `terraform/pve-guests/locals.tf`. Environment scoping uses Terraform workspaces aligned to `MISE_ENV`.
 
-**Ansible** owns guest provisioning and configuration, i.e. everything after the guest exists and is reachable via SSH.
+**Ansible** owns everything else: the configuration of the hypervisors themselves, and guest provisioning and configuration, i.e. everything after a guest exists and is reachable via SSH.
+
+A full build therefore runs in that order: the hypervisor (`mise run ansible:deploy pve`), Terraform (`mise run tf apply`), then the guest groups.
+The Ansible tasks take the group as their first argument; `mise run ansible:deploy --help` lists the groups and options.
+
+### Floating Data Volumes
+
+PVE guest root disks are disposable and a rebuild is routine. Data disks would normally die with the guest that owns them, so disks marked `floating = true` (with an explicit `slot`) in `terraform/pve-guests/locals.tf` are owned by a never-started holder guest per type and attached to the real guest by reference. Proxmox frees a volume on destroy only when the destroying guest owns it, so guests can be replaced or destroyed and recreated with their data intact. Existing volumes are migrated without copying via `qm disk move` / `pct move-volume` with `--target-vmid`, then the holder is imported into Terraform.
 
 ### Environment Separation
 
@@ -43,7 +49,7 @@ Ansible is fully environment-agnostic. A single inventory serves both environmen
 
 Configuration follows Ansible-native precedence (later overrides earlier):
 
-1. **Role Defaults** (`ansible/roles/*/defaults/main.yml`): internal and computed variables
+1. **Role Defaults** (`ansible/roles/*/defaults/main.yml`): user-tunable inputs only, empty or neutral, so a setting nobody declared stays as the product ships it. What this lab wants is declared in group_vars or host_vars
 2. **Group vars** (`ansible/group_vars/`): shared defaults per host type
 3. **Host-Specific** (`ansible/host_vars/`): per-host overrides
 4. **Command-Line** (`--extra-vars`): runtime overrides (highest priority)
@@ -57,6 +63,7 @@ All hosts are defined statically in `ansible/hosts.yml`. Host_vars are auto-load
 | `vps` | Static | VPS/bare-metal hosts |
 | `lxc` | Static | Proxmox LXC containers (lifecycle via Terraform) |
 | `vm` | Static | Proxmox VMs (lifecycle via Terraform) |
+| `pve` | Static | Proxmox VE hypervisors |
 | `swarm` | Dynamic | Populated at runtime by `swarm.yml` discovery |
 
 The **swarm** group is assembled at runtime by iterating all inventory groups and filtering for `docker_swarm_enabled: true`. Hosts with `env_scope` not matching `MISE_ENV` are skipped.
@@ -83,8 +90,14 @@ Secrets are managed with SOPS + age and loaded as environment variables by mise'
 
 Single-play playbook that connects to VPS hosts via SSH and applies system, network, and application roles. Uses a hybrid `tasks:` + `roles:` execution pattern. SSH hardening runs in `tasks:` with an immediate handler flush (to avoid lock-out mid-play), while remaining roles run in the standard `roles:` section.
 
-First-time provisioning uses password auth (`mise run vps:first-run`), which overrides `ansible_host` with the public IP.
-Subsequent runs use key-based auth over Tailscale MagicDNS hostnames.
+First-time provisioning uses password auth (`mise run ansible:first-run:vps`), which overrides `ansible_host` with the public IP and defers the sshd binding, since the tunnel does not exist yet. The same task then runs the ssh role once more over the tunnel to apply the binding.
+Subsequent runs (`mise run ansible:deploy vps`) go over the WireGuard tunnel by hostname and bind sshd to the tunnel address plus loopback.
+
+### Hypervisor Configuration (`pve.yml`)
+
+Single-play playbook that configures the Proxmox VE hosts: apt sources, the kernel command line, vfio passthrough binding, sysctl, the LXC idmap delegation, ZFS, and the host-level API objects (storage, datacenter options, users and ACLs, ACME, notifications). It never reboots a host: a boot-time change leaves a reboot marker, and each run compares the running state with what is declared.
+
+A hypervisor that does not have the keys yet is bootstrapped with `mise run ansible:first-run:pve` (root password); later runs use `mise run ansible:deploy pve`.
 
 ### LXC and VM Provisioning (`lxc.yml`, `vm.yml`)
 
@@ -93,10 +106,15 @@ Single-play playbooks that connect to guests via SSH and apply provisioning role
 Each playbook:
 
 - Filters hosts by `env_scope` via shared `filter_env.yml` in pre_tasks
-- Applies roles: SSH, users, packages, Docker, Tailscale, etc.
-- LXC-specific roles include Samba; VM-specific roles include DNS, NTP
+- Applies roles: users, SSH, packages, timezone, DNS, dotfiles, Docker, etc.
+- VM-specific roles include firmware, NTP, the storage stack (ZFS, smartd, NFS, Samba, Proxmox Backup Server) and the firewall
+- `vm.yml` waits for cloud-init to finish before any role runs, so a deploy right after `tf apply` never provisions a half-initialised root
 
-Individual deploy tasks (`lxc:deploy`, `vm:deploy`) run Ansible only. Use `mise run site:deploy` to chain `tf:apply` before all provisioning.
+DNS on every guest is DHCP-driven (`net_dns_mode: dhcp`): the router owns resolution, Terraform supplies the per-VLAN search domain Proxmox needs to build the FQDN, and the dns role removes the writers that would otherwise overwrite it.
+
+### Storage VM (`fileserver`)
+
+The fileserver is a VM with the SATA controller passed through. It owns the `sata` ZFS pool, serves it over SMB to the LAN and over NFSv4.2 to the docker VM on a private storage bridge, and hosts Proxmox Backup Server as the hypervisor's backup target. It is stateless: `tf apply -replace=...` plus `ansible:deploy vm` rebuilds it from the repo and the secrets, and the pool keeps the data, the backup datastore and the NFS client-recovery database. The dev twin runs the same roles on a virtual disk.
 
 ### Docker Swarm (`swarm.yml`)
 
@@ -104,20 +122,18 @@ Swarm requires cross-host orchestration that doesn't fit the standard provision-
 
 1. **Discover** (localhost): iterates inventory groups for `docker_swarm_enabled: true`, validates exactly one init node with `docker_swarm_init: true`, and registers hosts to the dynamic `swarm` group.
 2. **Bootstrap** (`hosts: swarm`, `serial: 1`): includes the `applications/docker` role's `swarm` tasks. Each node reads its own Swarm state via `docker info`, picks one action (init / join / tokens / noop), and applies labels and availability.
-3. **Display Cluster Status** (localhost, `tags: [status]`): queries the init manager and prints a node summary; warns on any non-Ready nodes. Runs as part of `swarm:deploy` and standalone via `swarm:status`.
+3. **Display Cluster Status** (localhost, `tags: [status]`): queries the init manager and prints a node summary; warns on any non-Ready nodes. Runs with every swarm deploy and standalone via `ansible:swarm-status`.
 4. **Reset** (`hosts: swarm`, parallel, `tags: [reset, never]`): every reachable node force-leaves whatever swarm it is in. Tears down the cluster entirely; safe to re-bootstrap immediately after.
-
-Swarm supports heterogeneous clusters spanning LXC, VM, and VPS nodes. The daemon.json is computed from individual variables (e.g., `docker_mtu`, `docker_data_root`) with empty value filtering, so there is no need to override the full config dict per host.
 
 #### Things to Watch Out For
 
 **Serial bootstrap is mandatory.** The bootstrap play runs `serial: 1`. Parallel joins can cause split-brain during Raft elections.
 
-**MTU matters.** When running Swarm over Tailscale, set `docker_mtu` to the Tailscale interface MTU (`1280`), not the overlay MTU. Docker subtracts the VXLAN 50-byte overhead itself, so a value of `1280` yields a `1230` overlay MTU. Setting `docker_mtu: 1230` double-counts the subtraction and produces a broken `1180` overlay.
+**Daemon config is written at provisioning time.** `daemon.json` comes from the deploy of the host's own group, not from the swarm deploy, so variables that feed it belong in host_vars, not in swarm group_vars. If the overlay ever rides a tunnel again, `docker_mtu` is the transport MTU; Docker subtracts the VXLAN overhead itself.
 
-Set `docker_mtu` in each swarm node's host_vars (applied during provisioning via `lxc:deploy`/`vm:deploy`/`vps:deploy`). The swarm playbook does not write daemon.json, so daemon config variables in swarm group_vars have no effect.
+**Node identity lives on `/data`.** Docker's data root and containerd's root sit on the floating data disk, so a rebuilt node comes back with its previous swarm identity and rejoins on its own; a swarm deploy after a rebuild should report `noop`. Both daemons are ordered after that mount (`RequiresMountsFor`) and the docker role verifies their open state files are on it, because a daemon that starts before a `nofail` mount initialises silently on the root disk.
 
-**VXLAN on public IPs.** Docker Swarm binds VXLAN (port 4789/UDP) to `0.0.0.0` regardless of `--data-path-addr`. On nodes with public IPs, set `docker_swarm_vxlan_interface: tailscale0` to restrict overlay traffic to the VPN interface via iptables.
+**Replacing nodes.** Drain the node, replace it with `tf apply -replace=...`, run `ansible:deploy vm -l <node>`, confirm it is Ready with its original node ID, then set it active. One manager at a time keeps quorum. Terraform's guest destroy purges the VMID from Proxmox backup jobs; the jobs are defined in Terraform from the guest definitions, so the next apply puts it back.
 
 **State is read via `docker info`.**
 The role avoids `community.docker.docker_swarm_info` for discovery as the module conflates "not in swarm" and "worker member" into the same error without populating local-state fields.
@@ -129,56 +145,30 @@ The role avoids `community.docker.docker_swarm_info` for discovery as the module
 1. Add the host to `ansible/hosts.yml` under the `vps` group.
 2. Create `ansible/host_vars/<hostname>.yml`.
 3. Ensure `VPS_PUBLIC_IP` is set in the environment's SOPS secrets (`.secrets/{dev,prod}.sops.yaml`).
-4. Run `mise run vps:first-run` for initial password-based provisioning (connects via public IP automatically).
+4. Run `mise run ansible:first-run:vps` for initial password-based provisioning (connects via public IP automatically).
 
 ### LXC Container
 
-1. Add the resource definition to `terraform/locals.tf` (`lxc_definitions` map).
+1. Add the resource definition to `terraform/pve-guests/locals.tf` (`lxc_definitions` map).
 2. Add the host to `ansible/hosts.yml` under the `lxc` group.
 3. Create `ansible/host_vars/<hostname>.yml` with provisioning variables.
-4. Run `mise run lxc:deploy` (or `mise run site:deploy` to chain `tf:apply` first).
+4. Run `mise run tf apply` to create the guest, then `mise run ansible:deploy lxc`.
 
 ### Virtual Machine
 
-1. Add the resource definition to `terraform/locals.tf` (`vm_definitions` map).
+1. Add the resource definition to `terraform/pve-guests/locals.tf` (`vm_definitions` map).
 2. Add the host to `ansible/hosts.yml` under the `vm` group.
 3. Create `ansible/host_vars/<hostname>.yml` with provisioning variables.
-4. Run `mise run vm:deploy` (or `mise run site:deploy` to chain `tf:apply` first).
+4. Run `mise run tf apply` to create the guest, then `mise run ansible:deploy vm`.
 
 ### Swarm Node
 
-1. In the host's existing host_vars, set `docker_swarm_enabled: true`, `docker_swarm_role: manager` (or `worker`), and `docker_swarm_advertise_addr` to a literal IP.
-2. Exactly one node must have `docker_swarm_init: true` and `docker_swarm_role: manager`.
-3. Run `mise run swarm:deploy`.
+1. In the host's existing host_vars, set `docker_swarm_enabled: true` and `docker_swarm_role: manager|worker`.
+2. Exactly one manager node must have `docker_swarm_init: true`.
+3. Run `mise run ansible:deploy swarm`.
 
 ## Validation
 
 `mise run validate` runs all hooks configured in [pre-commit](.config/pre-commit.yaml)
 
 A [JSON schema](`ansible/schemas/host.schema.json`) validates host_vars structure covering all role variables.
-
-## Mise Task Reference
-
-  > All operations go through mise; avoid running `ansible-playbook` or `terraform` directly, as mise manages paths, secrets, and environment variables.
-
-```bash
-mise run env:setup            # Install tools, collections, hooks
-mise run validate             # Lint, schema check, secrets scan
-mise run info                 # Display system facts
-mise run sops:edit            # Edit shared secrets in editor
-
-mise run site:deploy          # Full deploy (TF apply + all groups + swarm)
-mise run vps:first-run        # First-time VPS deploy (password auth)
-mise run vps:deploy           # Provision VPS hosts
-mise run lxc:deploy           # LXC provisioning
-mise run vm:deploy            # VM provisioning
-
-mise run swarm:deploy         # Bootstrap/update Swarm cluster
-mise run swarm:check          # Dry-run Swarm bootstrap
-mise run swarm:status         # Display cluster status
-mise run swarm:reset          # Tear down Swarm cluster
-
-mise run tf:plan              # Preview Terraform changes
-mise run tf:apply             # Apply Terraform changes
-mise run tf:destroy           # Destroy all TF-managed resources
-```
